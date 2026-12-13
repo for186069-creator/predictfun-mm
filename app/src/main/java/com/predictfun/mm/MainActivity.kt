@@ -1,6 +1,10 @@
 package com.predictfun.mm
 
 import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -48,6 +52,7 @@ private fun MainScreen() {
     var matchStatus by remember { mutableStateOf("Лента сделок ещё не загружена") }
     var matchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun feeBps() = feeBpsText.toDoubleOrNull()
@@ -311,6 +316,42 @@ private fun MainScreen() {
                 OutlinedButton(onClick = { paperState = paper.reset() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Сбросить PAPER")
                 }
+                OutlinedButton(
+                    onClick = {
+                        val report = buildString {
+                            appendLine("PREDICTFUN MM — ОТЧЁТ")
+                            appendLine("Время: " + SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date()))
+                            appendLine("Рынок: " + (selected?.title ?: "не выбран"))
+                            appendLine("Market ID: " + (selected?.id ?: "—"))
+                            appendLine("Статус: " + status)
+                            appendLine("WebSocket: " + wsStatus)
+                            appendLine("Лента сделок: " + matchStatus)
+                            appendLine("Best BID: " + (book?.bids?.maxByOrNull { it.price }?.let { "%.4f / %.3f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
+                            appendLine("Best ASK: " + (book?.asks?.minByOrNull { it.price }?.let { "%.4f / %.3f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
+                            appendLine("PAPER: " + paperState.note)
+                            appendLine("Виртуальный BID: " + (paperState.bidQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
+                            appendLine("Виртуальный ASK: " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
+                            appendLine("Очередь BUY: %.3f".format(Locale.US, paperState.bidQueueAhead))
+                            appendLine("Очередь SELL: %.3f".format(Locale.US, paperState.askQueueAhead))
+                            appendLine("Позиция: %.4f".format(Locale.US, paperState.inventory))
+                            appendLine("Баланс: %.4f USDT".format(Locale.US, paperState.cash))
+                            appendLine("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
+                            appendLine("Realized P&L: %.6f USDT".format(Locale.US, paperState.realizedPnl))
+                            appendLine("Equity P&L: " + (paperState.equityPnl?.let { "%.6f USDT".format(Locale.US, it) } ?: "—"))
+                            appendLine("Виртуальных исполнений: " + paperState.fills.size)
+                            appendLine("Последние сделки API:")
+                            marketTrades.take(10).forEach { t ->
+                                appendLine("${t.executedAt} | ${t.takerSide} | price=${t.price} | shares=${t.shares} | makers=${t.makers.size} | tx=${t.txHash}")
+                                t.makers.take(3).forEach { m -> appendLine("  maker ${m.side} @ ${m.price} / ${m.shares}") }
+                            }
+                            appendLine("Примечание: это диагностический отчёт; PAPER и LIVE не являются реальной торговлей.")
+                        }
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("PredictFun MM report", report))
+                        Toast.makeText(context, "Отчёт скопирован. Вставь его сюда в чат.", Toast.LENGTH_LONG).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Скопировать отчёт для ChatGPT") }
                 Text("Статус: " + paperState.note)
                 Text("Виртуальные котировки: bid " + (paperState.bidQuote?.let { "%.4f".format(Locale.US, it) } ?: "—") +
                     " / ask " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
