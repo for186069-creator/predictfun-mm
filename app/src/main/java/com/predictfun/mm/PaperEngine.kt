@@ -25,6 +25,8 @@ data class PaperSnapshot(
     val realizedPnl: Double,
     val markPrice: Double?,
     val equityPnl: Double?,
+    val maxInventoryShares: Double,
+    val maxLossUsdt: Double,
     val fills: List<PaperFill>,
     val note: String
 )
@@ -45,6 +47,7 @@ class PaperEngine {
     private var askQuotePlacedAtMs = 0L
     private var quoteSize = 5.0
     private var maxInventoryShares = 25.0
+    private var maxLossUsdt = 5.0
     private var feeRate = 0.0
     private var tickDecimals = 4
     private var bidRemaining = 0.0
@@ -64,12 +67,14 @@ class PaperEngine {
     @Synchronized
     fun start(book: Book, quoteSize: Double, feeBps: Double,
               maxInventoryShares: Double = quoteSize * 5.0,
-              tickDecimals: Int = 4): PaperSnapshot {
+              tickDecimals: Int = 4, maxLossUsdt: Double = 5.0): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
         require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
         this.tickDecimals = tickDecimals
+        require(maxLossUsdt > 0.0 && maxLossUsdt.isFinite()) { "Лимит убытка должен быть больше нуля" }
+        this.maxLossUsdt = maxLossUsdt
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
         this.quoteSize = quoteSize
         this.maxInventoryShares = maxInventoryShares
@@ -81,6 +86,7 @@ class PaperEngine {
         this.tickDecimals = tickDecimals
         mark = midpoint(book)
         updateInsideSpreadQuotes(book)
+        if (checkRiskLimit()) return snapshot()
         note = "PAPER-котировки рассчитаны внутри спреда: bid +8.5%, ask -9.0% от ширины спреда."
         return snapshot()
     }
@@ -202,8 +208,23 @@ class PaperEngine {
                 }
             }
         }
+        if (checkRiskLimit()) return snapshot()
         note = "PAPER: " + fills.size + " оценочных исполнений. Точное место виртуальной заявки в очереди неизвестно."
         return snapshot()
+    }
+
+    private fun checkRiskLimit(): Boolean {
+        val equity = mark?.let { cash + inventory * it } ?: return false
+        if (equity <= -maxLossUsdt) {
+            running = false
+            quoteBid = null; quoteAsk = null
+            bidRemaining = 0.0; askRemaining = 0.0
+            bidQueueAhead = 0.0; askQueueAhead = 0.0
+            note = "АВАРИЙНАЯ ОСТАНОВКА PAPER: mark-to-market убыток достиг лимита " +
+                "%.2f USDT".format(java.util.Locale.US, maxLossUsdt)
+            return true
+        }
+        return false
     }
 
     private fun recordBuy(qty: Double, price: Double, time: Long) {
@@ -235,7 +256,7 @@ class PaperEngine {
         val equity = mark?.let { cash + inventory * it }
         return PaperSnapshot(
             running, quoteBid, quoteAsk, bidQueueAhead, askQueueAhead, inventory, cash, feesPaid,
-            realizedPnl, mark, equity, fills.toList(), note
+            realizedPnl, mark, equity, maxInventoryShares, maxLossUsdt, fills.toList(), note
         )
     }
 
