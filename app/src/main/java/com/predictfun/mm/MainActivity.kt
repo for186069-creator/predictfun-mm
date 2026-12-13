@@ -19,7 +19,6 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.time.Instant
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,7 +47,6 @@ private fun MainScreen() {
     var marketTrades by remember { mutableStateOf(emptyList<MarketTrade>()) }
     var matchStatus by remember { mutableStateOf("Лента сделок ещё не загружена") }
     var matchJob by remember { mutableStateOf<Job?>(null) }
-    var lastMatchTime by remember { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
@@ -77,7 +75,6 @@ private fun MainScreen() {
         matchJob?.cancel()
         matchJob = null
         marketTrades = emptyList()
-        lastMatchTime = 0L
         matchStatus = "Загружаю публичные сделки…"
         wsStatus = "Подключение…"
         scope.launch {
@@ -98,12 +95,10 @@ private fun MainScreen() {
                     matchStatus = "Получаю публичные сделки рынка…"
                     while (selected?.id == m.id) {
                         try {
-                            val freshTrades = PredictApi.marketMatches(key, m.id, lastMatchTime)
+                            val freshTrades = PredictApi.marketMatches(key, m.id)
                             if (freshTrades.isNotEmpty()) {
                                 marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
-                                val newest = freshTrades.mapNotNull { runCatching { Instant.parse(it.executedAt).toEpochMilli() }.getOrNull() }.maxOrNull() ?: 0L
-                                if (newest > lastMatchTime) lastMatchTime = newest
-                                matchStatus = "Получено публичных сделок: " + marketTrades.size
+                                matchStatus = "Получено публичных match-событий: " + marketTrades.size
                             } else if (marketTrades.isEmpty()) matchStatus = "Пока нет сделок в ответе API"
                             else matchStatus = "Ожидание новых сделок · " + marketTrades.size + " в истории"
                         } catch (t: Throwable) { matchStatus = "Ошибка ленты сделок: " + (t.message ?: "сеть") }
@@ -263,6 +258,11 @@ private fun MainScreen() {
                             (trade.price?.let { "%.4f".format(Locale.US, it) } ?: "цена —") + " · " +
                             (trade.shares?.let { "%.3f shares".format(Locale.US, it) } ?: "объём —"),
                             style = MaterialTheme.typography.bodySmall)
+                        Text("Taker: " + trade.takerSide.ifBlank { "?" } + " · makers: " + trade.makers.size, style = MaterialTheme.typography.bodySmall)
+                        trade.makers.take(3).forEach { maker ->
+                            Text("Maker " + maker.side + " @ " + (maker.price?.let { "%.4f".format(Locale.US, it) } ?: "—") + " · " +
+                                (maker.shares?.let { "%.3f".format(Locale.US, it) } ?: "—") + " shares", style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(trade.executedAt + " · " + trade.txHash.take(14), style = MaterialTheme.typography.bodySmall)
                     }
                 }
