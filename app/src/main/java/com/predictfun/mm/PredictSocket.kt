@@ -7,6 +7,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.os.Handler
+import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,6 +18,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object PredictSocket {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private fun onMain(action: () -> Unit) { mainHandler.post { action() } }
+
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
@@ -32,7 +37,7 @@ object PredictSocket {
         val topic = "predictOrderbook/$marketId"
         while (isActive) {
             val ended = CompletableDeferred<Unit>()
-            onStatus(if (attempt == 0) "Подключение WebSocket…" else "Переподключение WebSocket ($attempt)…")
+            onMain { onStatus(if (attempt == 0) "Подключение WebSocket…" else "Переподключение WebSocket ($attempt)…") }
             val request = Request.Builder()
                 .url("wss://ws.predict.fun/ws")
                 .header("x-api-key", apiKey.trim())
@@ -41,7 +46,7 @@ object PredictSocket {
             val socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     attempt = 0
-                    onStatus("WebSocket подключён; подписка на стакан…")
+                    onMain { onStatus("WebSocket подключён; подписка на стакан…") }
                     webSocket.send(
                         JSONObject()
                             .put("method", "subscribe")
@@ -65,30 +70,33 @@ object PredictSocket {
                             }
                             message.optString("topic") == topic && message.optString("type") == "M" -> {
                                 val data = message.optJSONObject("data") ?: return
-                                onBook(PredictApi.parseBook(data, marketId))
-                                onStatus("WebSocket: стакан обновляется")
+                                val parsed = PredictApi.parseBook(data, marketId)
+                                onMain {
+                                    onBook(parsed)
+                                    onStatus("WebSocket: стакан обновляется")
+                                }
                             }
                             message.optString("type") == "R" && !message.optBoolean("success", true) -> {
                                 val error = message.optJSONObject("error")?.optString("message")
                                     ?: "Ошибка подписки"
-                                onStatus("WebSocket: $error")
+                                onMain { onStatus("WebSocket: $error") }
                             }
                             message.optString("topic") == "system" -> {
-                                onStatus("Сервер сообщает о переподключении")
+                                onMain { onStatus("Сервер сообщает о переподключении") }
                             }
                         }
                     } catch (t: Throwable) {
-                        onStatus("Ошибка разбора WebSocket: ${t.message ?: "unknown"}")
+                        onMain { onStatus("Ошибка разбора WebSocket: ${t.message ?: "unknown"}") }
                     }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onStatus("WebSocket отключён: ${t.message ?: "сеть недоступна"}")
+                    onMain { onStatus("WebSocket отключён: ${t.message ?: "сеть недоступна"}") }
                     ended.complete(Unit)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    onStatus("WebSocket закрыт ($code): $reason")
+                    onMain { onStatus("WebSocket закрыт ($code): $reason") }
                     ended.complete(Unit)
                 }
             })
