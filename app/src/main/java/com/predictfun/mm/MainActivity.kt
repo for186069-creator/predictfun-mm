@@ -111,7 +111,7 @@ private fun MainScreen() {
                                 val firstPoll = knownMatchIds.isEmpty()
                                 val newlySeen = freshTrades.filter { it.id.isNotBlank() && it.id !in knownMatchIds }
                                 if (!firstPoll) newMatchesSinceOpen += newlySeen.size
-                                knownMatchIds = (knownMatchIds + freshTrades.map { it.id }).takeLast(500).toSet()
+                                knownMatchIds = (knownMatchIds + freshTrades.map { it.id }).toList().takeLast(500).toSet()
                                 latestMatchTimeMs = maxOf(latestMatchTimeMs, freshTrades.maxOfOrNull { it.executedAtMs } ?: 0L)
                                 marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
                                 if (paperState.running) paperState = paper.onMarketTrades(freshTrades)
