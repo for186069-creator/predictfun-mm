@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,6 +61,47 @@ private fun MainScreen() {
                 errorText = t.message ?: "Ошибка сети"
                 status = "Ошибка"
             } finally { busy = false }
+        }
+    }
+
+    fun scanTwoSidedMarket() {
+        if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
+        if (markets.isEmpty()) { errorText = "Сначала загрузи рынки."; return }
+        scope.launch {
+            busy = true
+            errorText = null
+            status = "Ищу рынок с BID и ASK…"
+            var found: Market? = null
+            var checked = 0
+            try {
+                for (m in markets) {
+                    checked++
+                    status = "Проверяю стакан $checked из ${markets.size}: ${m.title.take(42)}"
+                    try {
+                        val candidate = PredictApi.book(key, m.id)
+                        if (candidate.bids.isNotEmpty() && candidate.asks.isNotEmpty()) {
+                            found = m
+                            break
+                        }
+                    } catch (t: Throwable) {
+                        val message = t.message.orEmpty()
+                        if (message.contains("HTTP 429")) throw t
+                    }
+                    delay(180)
+                }
+                busy = false
+                if (found != null) {
+                    status = "Найден двухсторонний стакан: ${found!!.title}"
+                    loadBook(found!!)
+                } else {
+                    status = "Проверено рынков: $checked. Двухсторонний стакан не найден."
+                    errorText = "В загруженном списке не найден рынок с обеими сторонами BID и ASK."
+                }
+            } catch (t: Throwable) {
+                busy = false
+                errorText = t.message ?: "Ошибка поиска двухстороннего стакана"
+                status = "Поиск остановлен после проверки $checked рынков"
+            }
         }
     }
 
@@ -135,6 +177,11 @@ private fun MainScreen() {
         }
 
         Text("Открытые рынки (" + markets.size + ")", fontWeight = FontWeight.Bold)
+        OutlinedButton(
+            onClick = { scanTwoSidedMarket() },
+            enabled = !busy && markets.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (busy) "Проверка рынков…" else "Найти рынок с BID + ASK") }
         markets.forEach { m ->
             Card(Modifier.fillMaxWidth().clickable { loadBook(m) }) {
                 Column(Modifier.padding(12.dp)) {
