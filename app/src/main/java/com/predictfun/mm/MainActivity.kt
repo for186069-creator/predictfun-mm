@@ -43,7 +43,6 @@ private fun MainScreen() {
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
     var maxInventoryText by remember { mutableStateOf("25") }
-    var maxLossText by remember { mutableStateOf("5") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
@@ -62,7 +61,6 @@ private fun MainScreen() {
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun maxInventory() = maxInventoryText.toDoubleOrNull()
-    fun maxLoss() = maxLossText.toDoubleOrNull()
 
     fun loadMarkets() {
         if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
@@ -354,12 +352,7 @@ private fun MainScreen() {
                         label = { Text("Лимит позиции, shares") }, singleLine = true, enabled = !paperState.running, modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(
-                    maxLossText, { maxLossText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Максимальный убыток, USDT") }, singleLine = true,
-                    enabled = !paperState.running, modifier = Modifier.fillMaxWidth()
-                )
-                Text("Maker fee: 0 bps по документации Predict.fun. Автостоп при mark-to-market убытке; лимит позиции ограничивает инвентарь.")
+                Text("Инвентарный маркетмейкинг: при росте позиции BUY отходит от рынка, SELL приближается; на лимите BUY отключается, SELL остаётся для разгрузки. Обычного стоп-лосса нет.")
                 Text("Старт доступен только после подтверждения живого обновления WebSocket.", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -367,11 +360,10 @@ private fun MainScreen() {
                             val current = book
                             val size = quoteSize()
                             val maxPosition = maxInventory()
-                            val lossLimit = maxLoss()
                             if (current == null) errorText = "Сначала загрузи стакан."
-                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size || lossLimit == null || lossLimit <= 0.0) errorText = "Проверь размер заявки, лимит позиции и убытка."
+                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size) errorText = "Проверь размер заявки и лимит позиции."
                             else try {
-                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4, lossLimit)
+                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4)
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
@@ -424,7 +416,7 @@ private fun MainScreen() {
                             appendLine("Очередь BUY: %.3f".format(Locale.US, paperState.bidQueueAhead))
                             appendLine("Очередь SELL: %.3f".format(Locale.US, paperState.askQueueAhead))
                             appendLine("Позиция: %.4f / лимит %.4f shares".format(Locale.US, paperState.inventory, paperState.maxInventoryShares))
-                            appendLine("Лимит убытка: %.2f USDT".format(Locale.US, paperState.maxLossUsdt))
+                            appendLine("Управление риском: динамический skew котировок и жёсткий лимит инвентаря; обычного стоп-лосса нет.")
                             appendLine("Баланс: %.4f USDT".format(Locale.US, paperState.cash))
                             appendLine("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
                             appendLine("Realized P&L: %.6f USDT".format(Locale.US, paperState.realizedPnl))
@@ -452,7 +444,7 @@ private fun MainScreen() {
                 Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
                 Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
-                Text("Лимит позиции: %.2f shares · стоп-убыток: %.2f USDT".format(Locale.US, paperState.maxInventoryShares, paperState.maxLossUsdt))
+                Text("Лимит позиции: %.2f shares · управление через инвентарный сдвиг котировок".format(Locale.US, paperState.maxInventoryShares))
                 Text("Реализованный P&L после комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
                 Text("Mark: " + (paperState.markPrice?.let { "%.4f".format(Locale.US, it) } ?: "—"))
                 Text("Общий P&L по mark (после комиссий): " +
