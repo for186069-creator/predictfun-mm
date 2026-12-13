@@ -83,4 +83,11 @@ class PaperEngineTest {
         assertFalse(state.running)
         assertTrue(state.note.contains("другой рынок"))
     }
+
+    @Test
+    fun makerBuyAmountIsConvertedFromUsdtToShares() {
+        assertEquals(10.0, makerAmountToShares("Bid", "4300000000000000000", "430000000000000000")!!, 1e-9)
+        assertEquals(10.0, makerAmountToShares("Ask", "10000000000000000000", "430000000000000000")!!, 1e-9)
+        assertEquals(null, makerAmountToShares("Unknown", "1000000000000000000", "500000000000000000"))
+    }
 }
