@@ -12,7 +12,7 @@ Android client for Predict.fun market data and a conservative PAPER market-makin
   - ask = best ask - 9.0% of the spread, rounded down to 0.0001
   - example: 0.6600 / 0.6800 -> 0.6617 / 0.6782
 - PAPER quote size, maximum inventory and maximum mark-to-market loss are configurable; loss limit triggers an automatic stop.
-- PAPER cannot start until the WebSocket order-book feed is confirmed live; disconnects and one-sided books stop it.
+- PAPER cannot start until the WebSocket order-book feed is confirmed live; disconnects, 60-second feed silence and one-sided books stop it.
 - Tracks virtual inventory, cash, maker fees, realized P&L and mark-to-market P&L.
 - Includes unit tests for quote placement, fills, accounting, duplicate events and market switching.
 
