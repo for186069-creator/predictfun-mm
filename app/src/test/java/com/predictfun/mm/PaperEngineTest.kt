@@ -90,4 +90,12 @@ class PaperEngineTest {
         assertEquals(10.0, makerAmountToShares("Ask", "10000000000000000000", "430000000000000000")!!, 1e-9)
         assertEquals(null, makerAmountToShares("Unknown", "1000000000000000000", "500000000000000000"))
     }
+
+    @Test
+    fun quoteRoundingUsesMarketDecimalPrecision() {
+        val engine = PaperEngine()
+        val state = engine.start(book(0.66, 0.70), 5.0, 0.0, 25.0, 3)
+        assertEquals(0.664, state.bidQuote!!, 0.000001)
+        assertEquals(0.696, state.askQuote!!, 0.000001)
+    }
 }
