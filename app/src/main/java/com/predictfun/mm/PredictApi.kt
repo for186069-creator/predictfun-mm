@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 
-data class Market(val id: Long, val title: String, val status: String)
+data class Market(val id: Long, val title: String, val status: String, val decimalPrecision: Int = 4)
 data class Level(val price: Double, val shares: Double)
 data class SettledOrder(val id: String, val price: Double?, val kind: String, val side: String, val outcome: String)
 data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long, val lastSettled: SettledOrder? = null)
@@ -37,7 +37,7 @@ object PredictApi {
         buildList {
             for (i in 0 until data.length()) {
                 val m = data.optJSONObject(i) ?: continue
-                add(Market(m.optLong("id"), m.optString("title", m.optString("question")), m.optString("tradingStatus")))
+                add(Market(m.optLong("id"), m.optString("title", m.optString("question")), m.optString("tradingStatus"), m.optInt("decimalPrecision", 4)))
             }
         }
     }
