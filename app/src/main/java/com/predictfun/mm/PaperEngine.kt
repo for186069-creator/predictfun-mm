@@ -82,8 +82,6 @@ class PaperEngine {
         running = true
         lastMarketId = book.id
         lastBookTime = book.updated
-        require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
-        this.tickDecimals = tickDecimals
         mark = midpoint(book)
         updateInsideSpreadQuotes(book)
         if (checkRiskLimit()) return snapshot()
@@ -152,9 +150,18 @@ class PaperEngine {
             return snapshot()
         }
 
+        require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
+        this.tickDecimals = tickDecimals
         mark = midpoint(book)
+        if (mark == null) {
+            running = false
+            clearQuotes()
+            note = "Некорректный стакан: ASK не выше BID. PAPER остановлен."
+            return snapshot()
+        }
         updateInsideSpreadQuotes(book)
         if (book.updated > 0) lastBookTime = book.updated
+        if (checkRiskLimit()) return snapshot()
         if (quoteBid == null || quoteAsk == null) {
             note = "Спред слишком узкий или некорректный: безопасные внутренние котировки не выставлены."
         } else {
