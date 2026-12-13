@@ -98,4 +98,16 @@ class PaperEngineTest {
         assertEquals(0.664, state.bidQuote!!, 0.000001)
         assertEquals(0.696, state.askQuote!!, 0.000001)
     }
+
+    @Test
+    fun paperAutomaticallyStopsAtConfiguredMarkLoss() {
+        val engine = PaperEngine()
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.05)
+        val time = System.currentTimeMillis() + 1000L
+        engine.onMarketTrades(listOf(trade("risk-buy", "Bid", start.bidQuote!!, 5.0, time)))
+        val fallingBook = Book(77L, listOf(Level(0.10, 100.0)), listOf(Level(0.20, 100.0)), 2L)
+        val stopped = engine.onBook(fallingBook, 5.0, 0.0, 4)
+        assertFalse(stopped.running)
+        assertTrue(stopped.note.contains("АВАРИЙНАЯ ОСТАНОВКА"))
+    }
 }
