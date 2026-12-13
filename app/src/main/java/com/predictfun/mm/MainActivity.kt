@@ -98,6 +98,7 @@ private fun MainScreen() {
                             val freshTrades = PredictApi.marketMatches(key, m.id)
                             if (freshTrades.isNotEmpty()) {
                                 marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
+                                if (paperState.running) paperState = paper.onMarketTrades(freshTrades)
                                 matchStatus = "Получено публичных match-событий: " + marketTrades.size
                             } else if (marketTrades.isEmpty()) matchStatus = "Пока нет сделок в ответе API"
                             else matchStatus = "Ожидание новых сделок · " + marketTrades.size + " в истории"
@@ -313,6 +314,9 @@ private fun MainScreen() {
                 Text("Статус: " + paperState.note)
                 Text("Виртуальные котировки: bid " + (paperState.bidQuote?.let { "%.4f".format(Locale.US, it) } ?: "—") +
                     " / ask " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
+                Text("Очередь перед BUY: %.3f shares".format(Locale.US, paperState.bidQueueAhead))
+                Text("Очередь перед SELL: %.3f shares".format(Locale.US, paperState.askQueueAhead))
+
                 Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
                 Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
