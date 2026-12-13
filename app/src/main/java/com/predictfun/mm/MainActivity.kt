@@ -31,6 +31,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun matchAgeLabel(timestampMs: Long): String {
+    if (timestampMs <= 0L) return "нет данных"
+    val ageMinutes = ((System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)) / 60_000L
+    return when {
+        ageMinutes < 60L -> "$ageMinutes мин"
+        ageMinutes < 24L * 60L -> "${ageMinutes / 60L} ч ${ageMinutes % 60L} мин"
+        else -> "${ageMinutes / (24L * 60L)} дн ${ageMinutes % (24L * 60L) / 60L} ч"
+    }
+}
+
 @Composable
 private fun MainScreen() {
     var key by remember { mutableStateOf("") }
@@ -207,7 +217,11 @@ private fun MainScreen() {
             scanResults = emptyList()
             status = "Сканирую качество рынков (до 25)…"
             try {
-                scanResults = MarketScanner.scan(key, markets) { current, total, title ->
+                val scanUniverse = buildList {
+                    selected?.let { add(it) }
+                    addAll(markets.filterNot { it.id == selected?.id })
+                }
+                scanResults = MarketScanner.scan(key, scanUniverse) { current, total, title ->
                     status = "Сканирование $current/$total: " + title.take(42)
                 }
                 val eligible = scanResults.count { it.eligible }
@@ -319,6 +333,7 @@ private fun MainScreen() {
                 Text("Публичная лента сделок", fontWeight = FontWeight.Bold)
                 Text(matchStatus, style = MaterialTheme.typography.bodySmall)
                 Text("Последняя сделка API: " + if (latestMatchTimeMs > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(latestMatchTimeMs)) else "нет данных", style = MaterialTheme.typography.bodySmall)
+                Text("Возраст последней сделки: " + matchAgeLabel(latestMatchTimeMs), style = MaterialTheme.typography.bodySmall)
                 Text("Новых match-событий после открытия рынка: " + newMatchesSinceOpen, style = MaterialTheme.typography.bodySmall)
                 if (marketTrades.isEmpty()) {
                     Text("Нет подтверждённых сделок в полученных данных.")
@@ -395,6 +410,8 @@ private fun MainScreen() {
                             appendLine("Время: " + SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date()))
                             appendLine("Рынок: " + (selected?.title ?: "не выбран"))
                             appendLine("Market ID: " + (selected?.id ?: "—"))
+                            appendLine("Последняя сделка API: " + if (latestMatchTimeMs > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(latestMatchTimeMs)) else "нет данных")
+                            appendLine("Возраст последней сделки: " + matchAgeLabel(latestMatchTimeMs))
                             appendLine("Статус: " + status)
                             appendLine("")
                             appendLine("=== ПОЛНЫЙ ОТЧЁТ СКАНЕРА ===")
