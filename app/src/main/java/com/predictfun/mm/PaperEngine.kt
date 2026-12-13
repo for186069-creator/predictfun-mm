@@ -142,20 +142,33 @@ class PaperEngine {
         if (!running) return snapshot()
         for (trade in trades.sortedBy { it.executedAtMs }) {
             if (trade.id.isBlank() || !seenMatchIds.add(trade.id)) continue
-            if (seenMatchIds.size > 1000) seenMatchIds.remove(seenMatchIds.first())
-            for (maker in trade.makers) {
-                if (maker.outcomeIndex != 1 || maker.shares == null || maker.price == null || !maker.shares.isFinite() || maker.shares <= 0.0) continue
-                val side = maker.side.lowercase()
-                val makerPrice = maker.price
-                if (side == "bid" && quoteBid != null && trade.executedAtMs > bidQuotePlacedAtMs && abs(makerPrice - quoteBid!!) < 0.0000005) {
-                    bidQueueAhead = (bidQueueAhead - maker.shares).coerceAtLeast(0.0)
-                }
-                if (side == "ask" && quoteAsk != null && trade.executedAtMs > askQuotePlacedAtMs && abs(makerPrice - quoteAsk!!) < 0.0000005) {
-                    askQueueAhead = (askQueueAhead - maker.shares).coerceAtLeast(0.0)
-                }
+            // The API exposes maker.amount (the maker order size) but only one
+            // transaction-level amountFilled. Per-maker fill quantities are not
+            // provided. Do not allocate a multi-maker transaction to one order.
+            if (trade.makers.size != 1) continue
+            val maker = trade.makers.single()
+            if (maker.outcomeIndex != 1 || maker.shares == null || maker.price == null ||
+                !maker.shares.isFinite() || maker.shares <= 0.0) continue
+            val transactionFill = trade.shares ?: continue
+            if (!transactionFill.isFinite() || transactionFill <= 0.0) continue
+            // With exactly one maker, the transaction fill can be attributed to
+            // that maker, capped by its reported order amount.
+            val attributableFill = minOf(transactionFill, maker.shares)
+            if (attributableFill <= 0.0) continue
+            val side = maker.side.lowercase()
+            val makerPrice = maker.price
+            if (trade.executedAtMs > bidQuotePlacedAtMs &&
+                side == "bid" && quoteBid != null &&
+                abs(makerPrice - quoteBid!!) < 0.0000005) {
+                bidQueueAhead = (bidQueueAhead - attributableFill).coerceAtLeast(0.0)
+            }
+            if (trade.executedAtMs > askQuotePlacedAtMs &&
+                side == "ask" && quoteAsk != null &&
+                abs(makerPrice - quoteAsk!!) < 0.0000005) {
+                askQueueAhead = (askQueueAhead - attributableFill).coerceAtLeast(0.0)
             }
         }
-        note = "Очередь оценена по подтверждённым maker-match событиям. Исполнения PAPER пока не засчитываются."
+        note = "Очередь обновляется только по match-событиям с одним maker; многомейкерные сделки пропускаются. PAPER-исполнения не моделируются."
         return snapshot()
     }
     @Synchronized
