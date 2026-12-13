@@ -61,7 +61,8 @@ class PaperEngine {
     private var note = "Остановлен"
 
     @Synchronized
-    fun start(book: Book, quoteSize: Double, feeBps: Double): PaperSnapshot {
+    fun start(book: Book, quoteSize: Double, feeBps: Double,
+              maxInventoryShares: Double = quoteSize * 5.0): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
