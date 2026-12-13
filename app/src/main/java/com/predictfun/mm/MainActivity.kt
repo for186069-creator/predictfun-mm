@@ -252,6 +252,25 @@ private fun MainScreen() {
         }
 
         Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("Публичная лента сделок", fontWeight = FontWeight.Bold)
+                Text(matchStatus, style = MaterialTheme.typography.bodySmall)
+                if (marketTrades.isEmpty()) {
+                    Text("Нет подтверждённых сделок в полученных данных.")
+                } else {
+                    marketTrades.take(8).forEach { trade ->
+                        Text((trade.takerSide.ifBlank { "сторона неизвестна" }) + " · " +
+                            (trade.price?.let { "%.4f".format(Locale.US, it) } ?: "цена —") + " · " +
+                            (trade.shares?.let { "%.3f shares".format(Locale.US, it) } ?: "объём —"),
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(trade.executedAt + " · " + trade.txHash.take(14), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("Это публичные match-события рынка, не исполнения наших виртуальных заявок.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("PAPER-движок", fontWeight = FontWeight.Bold)
                 Text("Только виртуальные заявки. Реальные ордера не отправляются.")
