@@ -102,95 +102,22 @@ class PaperEngine {
             return snapshot()
         }
         if (book.bids.isEmpty() || book.asks.isEmpty()) {
-            note = "Нет двухстороннего стакана; проверка исполнения пропущена."
+            note = "Нет двухстороннего стакана; обновление пропущено."
             return snapshot()
         }
         if (book.updated > 0 && lastBookTime > 0 && book.updated <= lastBookTime) {
-            note = "Снимок стакана не новее предыдущего; исполнение не засчитано."
+            note = "Снимок не новее предыдущего; обновление пропущено."
             return snapshot()
         }
 
         val bestBid = book.bids.maxByOrNull { it.price }!!
         val bestAsk = book.asks.minByOrNull { it.price }!!
-        val bid = quoteBid
-        val ask = quoteAsk
-        var events = 0
-
-        // A price-through is stronger evidence than a mere reduction in queue size.
-        if (bid != null && bestAsk.price <= bid + 1e-9) {
-            val qty = min(quoteSize, bestAsk.shares)
-            if (qty > 0.0) {
-                recordFill("BUY", bid, qty, feeBps, book.updated, "Лучший ask прошёл цену нашей bid-котировки")
-                events++
-            }
-        }
-        if (ask != null && bestBid.price >= ask - 1e-9) {
-            val qty = min(quoteSize, bestBid.shares)
-            if (qty > 0.0) {
-                recordFill("SELL", ask, qty, feeBps, book.updated, "Лучший bid прошёл цену нашей ask-котировки")
-                events++
-            }
-        }
-
         mark = midpoint(book)
         quoteBid = bestBid.price
         quoteAsk = bestAsk.price
         if (book.updated > 0) lastBookTime = book.updated
-        note = if (events == 0) {
-            "Исполнений нет. Уменьшение объёма очереди не считается сделкой."
-        } else {
-            "Оценочные PAPER-исполнения: $events. Это модель price-through, не подтверждённые сделки."
-        }
+        note = "Живой стакан обновлён. Исполнения не моделируются: публичные book snapshots не подтверждают сделки или очередь."
         return snapshot()
-    }
-
-    private fun recordFill(side: String, price: Double, qty: Double, feeBps: Double, time: Long, reason: String) {
-        val notional = price * qty
-        val fee = notional * feeBps / 10_000.0
-        if (side == "BUY") {
-            if (inventory < 0.0) {
-                val closeQty = min(qty, -inventory)
-                realizedPnl += (averageCost - price) * closeQty
-                inventory += closeQty
-                if (inventory >= -1e-9) {
-                    inventory = 0.0
-                    averageCost = 0.0
-                }
-                val openQty = qty - closeQty
-                if (openQty > 0.0) {
-                    inventory = openQty
-                    averageCost = price
-                }
-            } else {
-                val newQty = inventory + qty
-                averageCost = if (newQty > 0.0) ((inventory * averageCost) + (qty * price)) / newQty else 0.0
-                inventory = newQty
-            }
-            cash -= notional + fee
-        } else {
-            if (inventory > 0.0) {
-                val closeQty = min(qty, inventory)
-                realizedPnl += (price - averageCost) * closeQty
-                inventory -= closeQty
-                if (inventory <= 1e-9) {
-                    inventory = 0.0
-                    averageCost = 0.0
-                }
-                val openQty = qty - closeQty
-                if (openQty > 0.0) {
-                    inventory = -openQty
-                    averageCost = price
-                }
-            } else {
-                val newAbsQty = -inventory + qty
-                averageCost = if (newAbsQty > 0.0) (((-inventory) * averageCost) + (qty * price)) / newAbsQty else 0.0
-                inventory -= qty
-            }
-            cash += notional - fee
-        }
-        feesPaid += fee
-        fills.add(0, PaperFill(side, price, qty, fee, time, reason))
-        while (fills.size > 30) fills.removeAt(fills.lastIndex)
     }
 
     @Synchronized
