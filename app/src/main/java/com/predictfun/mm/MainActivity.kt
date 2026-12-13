@@ -43,6 +43,7 @@ private fun MainScreen() {
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
     var maxInventoryText by remember { mutableStateOf("25") }
+    var initialInventoryText by remember { mutableStateOf("5") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
@@ -61,6 +62,7 @@ private fun MainScreen() {
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun maxInventory() = maxInventoryText.toDoubleOrNull()
+    fun initialInventory() = initialInventoryText.toDoubleOrNull()
 
     fun loadMarkets() {
         if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
@@ -352,7 +354,12 @@ private fun MainScreen() {
                         label = { Text("Лимит позиции, shares") }, singleLine = true, enabled = !paperState.running, modifier = Modifier.weight(1f)
                     )
                 }
-                Text("Инвентарный маркетмейкинг: при росте позиции BUY отходит от рынка, SELL приближается; на лимите BUY отключается, SELL остаётся для разгрузки. Обычного стоп-лосса нет.")
+                OutlinedTextField(
+                    initialInventoryText, { initialInventoryText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Стартовый виртуальный инвентарь, shares") }, singleLine = true,
+                    enabled = !paperState.running, modifier = Modifier.fillMaxWidth()
+                )
+                Text("Инвентарный маркетмейкинг: обе стороны работают с запуска при наличии стартового инвентаря. При росте позиции BUY отходит от рынка, SELL приближается; на лимите BUY отключается. Обычного стоп-лосса нет. Стартовый инвентарь виртуальный, не проверка баланса кошелька.")
                 Text("Старт доступен только после подтверждения живого обновления WebSocket.", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -360,10 +367,12 @@ private fun MainScreen() {
                             val current = book
                             val size = quoteSize()
                             val maxPosition = maxInventory()
+                            val initialPosition = initialInventory()
                             if (current == null) errorText = "Сначала загрузи стакан."
-                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size) errorText = "Проверь размер заявки и лимит позиции."
+                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size ||
+                                initialPosition == null || initialPosition < 0.0 || initialPosition > maxPosition) errorText = "Проверь размер заявки, стартовый инвентарь и лимит позиции."
                             else try {
-                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4)
+                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4, initialPosition)
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
@@ -415,6 +424,7 @@ private fun MainScreen() {
                             appendLine("Виртуальный ASK: " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
                             appendLine("Очередь BUY: %.3f".format(Locale.US, paperState.bidQueueAhead))
                             appendLine("Очередь SELL: %.3f".format(Locale.US, paperState.askQueueAhead))
+                            appendLine("Стартовый виртуальный инвентарь: %.4f shares".format(Locale.US, paperState.startingInventoryShares))
                             appendLine("Позиция: %.4f / лимит %.4f shares".format(Locale.US, paperState.inventory, paperState.maxInventoryShares))
                             appendLine("Управление риском: динамический skew котировок и жёсткий лимит инвентаря; обычного стоп-лосса нет.")
                             appendLine("Баланс: %.4f USDT".format(Locale.US, paperState.cash))
@@ -441,7 +451,7 @@ private fun MainScreen() {
                 Text("Очередь перед BUY: %.3f shares".format(Locale.US, paperState.bidQueueAhead))
                 Text("Очередь перед SELL: %.3f shares".format(Locale.US, paperState.askQueueAhead))
 
-                Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
+                Text("Стартовый виртуальный инвентарь: %.3f shares · текущая позиция: %.3f shares".format(Locale.US, paperState.startingInventoryShares, paperState.inventory))
                 Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
                 Text("Лимит позиции: %.2f shares · управление через инвентарный сдвиг котировок".format(Locale.US, paperState.maxInventoryShares))
