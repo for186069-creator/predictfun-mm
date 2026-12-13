@@ -32,7 +32,7 @@ object PredictApi {
     private const val BASE = "https://api.predict.fun/v1"
 
     suspend fun markets(key: String): List<Market> = withContext(Dispatchers.IO) {
-        val data = get(BASE + "/markets?first=50&status=OPEN&includeStats=true", key)
+        val data = get(BASE + "/markets?first=100&status=OPEN&includeStats=true", key)
             .optJSONArray("data") ?: JSONArray()
         buildList {
             for (i in 0 until data.length()) {
