@@ -26,6 +26,7 @@ data class PaperSnapshot(
     val markPrice: Double?,
     val equityPnl: Double?,
     val maxInventoryShares: Double,
+    val startingInventoryShares: Double,
     val fills: List<PaperFill>,
     val note: String
 )
@@ -46,6 +47,7 @@ class PaperEngine {
     private var askQuotePlacedAtMs = 0L
     private var quoteSize = 5.0
     private var maxInventoryShares = 25.0
+    private var startingInventoryShares = 0.0
     private var feeRate = 0.0
     private var tickDecimals = 4
     private var bidRemaining = 0.0
@@ -66,11 +68,14 @@ class PaperEngine {
     @Synchronized
     fun start(book: Book, quoteSize: Double, feeBps: Double,
               maxInventoryShares: Double = quoteSize * 5.0,
-              tickDecimals: Int = 4): PaperSnapshot {
+              tickDecimals: Int = 4,
+              initialInventoryShares: Double = quoteSize): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
         require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
+        require(initialInventoryShares >= 0.0 && initialInventoryShares.isFinite() &&
+            initialInventoryShares <= maxInventoryShares) { "Стартовый инвентарь должен быть от нуля до лимита позиции" }
         this.tickDecimals = tickDecimals
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
         require(midpoint(book) != null) { "Некорректный стакан: ASK должен быть выше BID" }
@@ -82,8 +87,14 @@ class PaperEngine {
         lastBookTime = book.updated
         latestBook = book
         mark = midpoint(book)
+        if (fills.isEmpty() && inventory == 0.0 && cash == 0.0) {
+            startingInventoryShares = initialInventoryShares
+            inventory = initialInventoryShares
+            averageCost = mark ?: 0.0
+            cash = -(inventory * averageCost)
+        }
         updateInsideSpreadQuotes(book)
-        note = "PAPER запущен: котировки адаптируются к инвентарю; BUY ограничен лимитом позиции, SELL доступен для разгрузки."
+        note = "PAPER запущен с виртуальным стартовым инвентарём %.3f shares; обе стороны котируются с учётом позиции.".format(java.util.Locale.US, startingInventoryShares)
         return snapshot()
     }
 
@@ -122,6 +133,7 @@ class PaperEngine {
         lastBookTime = 0L
         lastMarketId = -1L
         latestBook = null
+        startingInventoryShares = 0.0
         note = "PAPER статистика сброшена."
         return snapshot()
     }
@@ -253,7 +265,7 @@ class PaperEngine {
         val equity = mark?.let { cash + inventory * it }
         return PaperSnapshot(
             running, quoteBid, quoteAsk, bidQueueAhead, askQueueAhead, inventory, cash, feesPaid,
-            realizedPnl, mark, equity, maxInventoryShares, fills.toList(), note
+            realizedPnl, mark, equity, maxInventoryShares, startingInventoryShares, fills.toList(), note
         )
     }
 
@@ -281,8 +293,11 @@ class PaperEngine {
         val canBuy = inventory < maxInventoryShares - 1e-9
         val canSell = inventory > 1e-9
 
-        val bidFraction = 0.085 - 0.080 * inventoryRatio
-        val askFraction = 0.090 + 0.100 * inventoryRatio
+        val inventoryImbalance = (inventoryRatio - 0.5) * 2.0
+        // Below target inventory: compete harder to buy and less hard to sell.
+        // Above target inventory: back off bids and make asks more competitive.
+        val bidFraction = 0.085 - 0.040 * inventoryImbalance
+        val askFraction = 0.090 + 0.050 * inventoryImbalance
         val candidateBid = if (canBuy) ceil((bestBid + spread * bidFraction) / tick - 1e-9) * tick else null
         val candidateAsk = if (canSell) floor((bestAsk - spread * askFraction) / tick + 1e-9) * tick else null
 
