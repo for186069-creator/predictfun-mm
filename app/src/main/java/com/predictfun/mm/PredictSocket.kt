@@ -17,6 +17,10 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
+
+internal fun reconnectDelayMs(failures: Int): Long =
+    (1000L shl (failures.coerceIn(1, 6) - 1)).coerceAtMost(30_000L)
 
 object PredictSocket {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -34,12 +38,20 @@ object PredictSocket {
         onBook: (Book) -> Unit,
         onStatus: (String) -> Unit
     ): Job = scope.launch(Dispatchers.IO) {
-        var attempt = 0
+        val attempt = AtomicInteger(0)
         val topic = "predictOrderbook/$marketId"
         while (isActive) {
             val ended = CompletableDeferred<Unit>()
             val lastMessageAt = AtomicLong(System.currentTimeMillis())
-            onMain { onStatus(if (attempt == 0) "Подключение WebSocket…" else "Переподключение WebSocket ($attempt)…") }
+            val connectionOpenedAt = AtomicLong(0L)
+            fun markEnded() {
+                val openedAt = connectionOpenedAt.get()
+                if (openedAt > 0L && System.currentTimeMillis() - openedAt >= 30_000L) {
+                    attempt.set(0)
+                }
+                ended.complete(Unit)
+            }
+            onMain { onStatus(if (attempt.get() == 0) "Подключение WebSocket…" else "Переподключение WebSocket (${attempt.get()})…") }
             val request = Request.Builder()
                 .url("wss://ws.predict.fun/ws")
                 .header("x-api-key", apiKey.trim())
@@ -48,7 +60,7 @@ object PredictSocket {
             val socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     lastMessageAt.set(System.currentTimeMillis())
-                    attempt = 0
+                    connectionOpenedAt.set(System.currentTimeMillis())
                     onMain { onStatus("WebSocket подключён; подписка на стакан…") }
                     webSocket.send(
                         JSONObject()
@@ -84,6 +96,8 @@ object PredictSocket {
                                 val error = message.optJSONObject("error")?.optString("message")
                                     ?: "Ошибка подписки"
                                 onMain { onStatus("WebSocket: $error") }
+                                webSocket.cancel()
+                                markEnded()
                             }
                             message.optString("topic") == "system" -> {
                                 onMain { onStatus("Сервер сообщает о переподключении") }
@@ -96,12 +110,12 @@ object PredictSocket {
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     onMain { onStatus("WebSocket отключён: ${t.message ?: "сеть недоступна"}") }
-                    ended.complete(Unit)
+                    markEnded()
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     onMain { onStatus("WebSocket закрыт ($code): $reason") }
-                    ended.complete(Unit)
+                    markEnded()
                 }
             })
 
@@ -123,9 +137,8 @@ object PredictSocket {
                 socket.cancel()
             }
             if (isActive) {
-                attempt = (attempt + 1).coerceAtMost(6)
-                val waitMs = (1000L shl (attempt - 1)).coerceAtMost(30000L)
-                delay(waitMs)
+                val failures = attempt.updateAndGet { (it + 1).coerceAtMost(6) }
+                delay(reconnectDelayMs(failures))
             }
         }
     }
