@@ -125,7 +125,7 @@ object PredictSocket {
                     if (System.currentTimeMillis() - lastMessageAt.get() > 60_000L) {
                         onMain { onStatus("WebSocket отключён: нет heartbeat/данных более 60 секунд") }
                         socket.cancel()
-                        ended.complete(Unit)
+                        markEnded()
                         break
                     }
                 }
