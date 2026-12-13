@@ -1,1 +1,44 @@
-# predictfun-mm
+# PredictFun MM (Android)
+
+Android client for Predict.fun market data and a conservative PAPER market-making simulator.
+
+## Current scope
+
+- Lists up to 100 open markets.
+- Loads REST order books and subscribes to live order-book updates over WebSocket.
+- Displays public match events separately from hypothetical PAPER fills.
+- Places virtual bid/ask quotes inside the spread using the requested hardcoded rule:
+  - bid = best bid + 8.5% of the spread, rounded up to 0.0001
+  - ask = best ask - 9.0% of the spread, rounded down to 0.0001
+  - example: 0.6600 / 0.6800 -> 0.6617 / 0.6782
+- PAPER quote size and maximum inventory are configurable.
+- Tracks virtual inventory, cash, maker fees, realized P&L and mark-to-market P&L.
+- Includes unit tests for quote placement, fills, accounting, duplicate events and market switching.
+
+## Important PAPER limitations
+
+PAPER fills are estimates, not exchange-confirmed fills. The public match feed reports transaction-level amountFilled; it does not reliably allocate fills across multiple makers or reveal the hypothetical order's exact queue priority. The simulator therefore:
+- ignores multi-maker events;
+- only considers single-maker YES-side matches at the exact virtual quote price and after quote placement;
+- consumes estimated queue volume before attributing any residual trade flow to the virtual order;
+- caps buys at the configured inventory limit and sells at held inventory;
+- labels every simulated fill as an estimate.
+
+This is useful for controlled paper evaluation, but it is not a faithful replay of Predict.fun's matching engine and must not be treated as proof of expected profitability.
+
+Predict.fun's current API documentation states makerFeeBps is zero on every market. The app therefore uses 0 bps for maker fills; taker fees are not maker fees.
+
+## Safety
+
+- LIVE trading is OFF and no real order-submission path is included.
+- The API key is held in app memory only; do not enter a seed phrase or private key.
+- No VPN, proxy, or location restriction bypass is implemented.
+- A successful CI build proves compilation and unit tests only; it does not prove installation or runtime behavior on a physical device.
+
+## Build
+
+```bash
+gradle testDebugUnitTest assembleDebug
+```
+
+The debug APK is uploaded as the predictfun-mm-debug-apk workflow artifact.
