@@ -42,6 +42,7 @@ private fun MainScreen() {
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
     var maxInventoryText by remember { mutableStateOf("25") }
+    var maxLossText by remember { mutableStateOf("5") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
@@ -59,6 +60,7 @@ private fun MainScreen() {
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun maxInventory() = maxInventoryText.toDoubleOrNull()
+    fun maxLoss() = maxLossText.toDoubleOrNull()
 
     fun loadMarkets() {
         if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
@@ -303,17 +305,23 @@ private fun MainScreen() {
                         label = { Text("Лимит позиции, shares") }, singleLine = true, enabled = !paperState.running, modifier = Modifier.weight(1f)
                     )
                 }
-                Text("Maker fee: 0 bps по документации Predict.fun. Лимит позиции ограничивает накопление инвентаря.")
+                OutlinedTextField(
+                    maxLossText, { maxLossText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Максимальный убыток, USDT") }, singleLine = true,
+                    enabled = !paperState.running, modifier = Modifier.fillMaxWidth()
+                )
+                Text("Maker fee: 0 bps по документации Predict.fun. Автостоп при mark-to-market убытке; лимит позиции ограничивает инвентарь.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
                             val current = book
                             val size = quoteSize()
                             val maxPosition = maxInventory()
+                            val lossLimit = maxLoss()
                             if (current == null) errorText = "Сначала загрузи стакан."
-                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size) errorText = "Проверь размер заявки и лимит позиции."
+                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size || lossLimit == null || lossLimit <= 0.0) errorText = "Проверь размер заявки, лимит позиции и убытка."
                             else try {
-                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4)
+                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4, lossLimit)
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
@@ -348,7 +356,8 @@ private fun MainScreen() {
                             appendLine("Виртуальный ASK: " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
                             appendLine("Очередь BUY: %.3f".format(Locale.US, paperState.bidQueueAhead))
                             appendLine("Очередь SELL: %.3f".format(Locale.US, paperState.askQueueAhead))
-                            appendLine("Позиция: %.4f".format(Locale.US, paperState.inventory))
+                            appendLine("Позиция: %.4f / лимит %.4f shares".format(Locale.US, paperState.inventory, paperState.maxInventoryShares))
+                            appendLine("Лимит убытка: %.2f USDT".format(Locale.US, paperState.maxLossUsdt))
                             appendLine("Баланс: %.4f USDT".format(Locale.US, paperState.cash))
                             appendLine("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
                             appendLine("Realized P&L: %.6f USDT".format(Locale.US, paperState.realizedPnl))
@@ -376,6 +385,7 @@ private fun MainScreen() {
                 Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
                 Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
+                Text("Лимит позиции: %.2f shares · стоп-убыток: %.2f USDT".format(Locale.US, paperState.maxInventoryShares, paperState.maxLossUsdt))
                 Text("Реализованный P&L после комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
                 Text("Mark: " + (paperState.markPrice?.let { "%.4f".format(Locale.US, it) } ?: "—"))
                 Text("Общий P&L по mark (после комиссий): " +
