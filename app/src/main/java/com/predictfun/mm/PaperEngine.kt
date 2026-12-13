@@ -76,6 +76,7 @@ class PaperEngine {
         require(maxLossUsdt > 0.0 && maxLossUsdt.isFinite()) { "Лимит убытка должен быть больше нуля" }
         this.maxLossUsdt = maxLossUsdt
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
+        require(midpoint(book) != null) { "Некорректный стакан: ASK должен быть выше BID" }
         this.quoteSize = quoteSize
         this.maxInventoryShares = maxInventoryShares
         feeRate = feeBps / 10_000.0
@@ -133,16 +134,15 @@ class PaperEngine {
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         if (!running) return snapshot()
         if (book.id != lastMarketId) {
-            note = "Выбран другой рынок. Останови и запусти PAPER заново."
             running = false
-            quoteBid = null
-            quoteAsk = null
-            bidQueueAhead = 0.0
-            askQueueAhead = 0.0
+            clearQuotes()
+            note = "Выбран другой рынок. PAPER автоматически остановлен."
             return snapshot()
         }
         if (book.bids.isEmpty() || book.asks.isEmpty()) {
-            note = "Нет двухстороннего стакана; обновление пропущено."
+            running = false
+            clearQuotes()
+            note = "Нет двухстороннего стакана. PAPER автоматически остановлен."
             return snapshot()
         }
         if (book.updated > 0 && lastBookTime > 0 && book.updated <= lastBookTime) {
