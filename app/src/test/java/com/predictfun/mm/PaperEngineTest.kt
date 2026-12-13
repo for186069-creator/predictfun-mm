@@ -94,9 +94,9 @@ class PaperEngineTest {
     @Test
     fun quoteRoundingUsesMarketDecimalPrecision() {
         val engine = PaperEngine()
-        val state = engine.start(book(0.66, 0.70), 5.0, 0.0, 25.0, 3, 0.0)
+        val state = engine.start(book(0.66, 0.70), 5.0, 0.0, 25.0, 3, 12.5)
         assertEquals(0.664, state.bidQuote!!, 0.000001)
-        assertEquals(null, state.askQuote)
+        assertEquals(0.696, state.askQuote!!, 0.000001)
     }
 
     @Test
