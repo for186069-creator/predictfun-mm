@@ -1,7 +1,7 @@
 package com.predictfun.mm
 
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.ceil
+import kotlin.math.floor
 
 data class PaperFill(
     val side: String,
@@ -56,9 +56,8 @@ class PaperEngine {
         lastMarketId = book.id
         lastBookTime = book.updated
         mark = midpoint(book)
-        quoteBid = book.bids.maxByOrNull { it.price }?.price
-        quoteAsk = book.asks.minByOrNull { it.price }?.price
-        note = "Котировки выставлены по лучшим ценам. Ожидается проход цены."
+        updateInsideSpreadQuotes(book)
+        note = "PAPER-котировки рассчитаны внутри спреда: bid +8.5%, ask -9.0% от ширины спреда."
         return snapshot()
     }
 
@@ -110,13 +109,14 @@ class PaperEngine {
             return snapshot()
         }
 
-        val bestBid = book.bids.maxByOrNull { it.price }!!
-        val bestAsk = book.asks.minByOrNull { it.price }!!
         mark = midpoint(book)
-        quoteBid = bestBid.price
-        quoteAsk = bestAsk.price
+        updateInsideSpreadQuotes(book)
         if (book.updated > 0) lastBookTime = book.updated
-        note = "Живой стакан обновлён. Исполнения не моделируются: публичные book snapshots не подтверждают сделки или очередь."
+        if (quoteBid == null || quoteAsk == null) {
+            note = "Спред слишком узкий или некорректный: безопасные внутренние котировки не выставлены."
+        } else {
+            note = "Живой стакан обновлён. PAPER bid/ask стоят внутри спреда; исполнения пока не моделируются."
+        }
         return snapshot()
     }
 
@@ -127,6 +127,41 @@ class PaperEngine {
             running, quoteBid, quoteAsk, inventory, cash, feesPaid,
             realizedPnl, mark, equity, fills.toList(), note
         )
+    }
+
+    /**
+     * Hardcoded inside-spread placement:
+     * BUY moves 8.5% of spread up from best bid.
+     * SELL moves 9.0% of spread down from best ask.
+     * Tick size: 0.0001.
+     * Example: 0.6600 / 0.6800 -> 0.6617 / 0.6782.
+     */
+    private fun updateInsideSpreadQuotes(book: Book) {
+        val bestBid = book.bids.maxOfOrNull { it.price }
+        val bestAsk = book.asks.minOfOrNull { it.price }
+        if (bestBid == null || bestAsk == null || !bestBid.isFinite() || !bestAsk.isFinite()) {
+            quoteBid = null
+            quoteAsk = null
+            return
+        }
+        val spread = bestAsk - bestBid
+        val tick = 0.0001
+        if (spread <= 2.0 * tick || bestBid < 0.0 || bestAsk > 1.0) {
+            quoteBid = null
+            quoteAsk = null
+            return
+        }
+        val rawBid = bestBid + spread * 0.085
+        val rawAsk = bestAsk - spread * 0.090
+        val bid = ceil(rawBid / tick - 1e-9) * tick
+        val ask = floor(rawAsk / tick + 1e-9) * tick
+        if (bid <= bestBid || ask >= bestAsk || bid >= ask) {
+            quoteBid = null
+            quoteAsk = null
+            return
+        }
+        quoteBid = bid
+        quoteAsk = ask
     }
 
     private fun midpoint(book: Book): Double? {
