@@ -8,7 +8,7 @@ Android client for Predict.fun market data and a conservative PAPER market-makin
 - Loads REST order books and subscribes to live order-book updates over WebSocket.
 - Displays public match events separately from hypothetical PAPER fills.
 - Places virtual bid/ask quotes inside the spread using the requested hardcoded rule:
-  - bid = best bid + 8.5% of the spread, rounded up to 0.0001
+  - bid = best bid + 8.5% of the spread, rounded to the selected market's decimalPrecision (the example uses 4 decimals)
   - ask = best ask - 9.0% of the spread, rounded down to 0.0001
   - example: 0.6600 / 0.6800 -> 0.6617 / 0.6782
 - PAPER quote size and maximum inventory are configurable.
@@ -23,6 +23,8 @@ PAPER fills are estimates, not exchange-confirmed fills. The public match feed r
 - consumes estimated queue volume before attributing any residual trade flow to the virtual order;
 - caps buys at the configured inventory limit and sells at held inventory;
 - labels every simulated fill as an estimate.
+
+Maker BUY amounts are USDT in the signed order data, while maker SELL amounts are shares; the parser normalizes both to shares before using them.
 
 This is useful for controlled paper evaluation, but it is not a faithful replay of Predict.fun's matching engine and must not be treated as proof of expected profitability.
 
