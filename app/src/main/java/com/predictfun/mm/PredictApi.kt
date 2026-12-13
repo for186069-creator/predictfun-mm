@@ -9,7 +9,8 @@ import java.net.URL
 
 data class Market(val id: Long, val title: String, val status: String)
 data class Level(val price: Double, val shares: Double)
-data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long)
+data class SettledOrder(val id: String, val price: Double?, val kind: String, val side: String, val outcome: String)
+data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long, val lastSettled: SettledOrder? = null)
 
 object PredictApi {
     private const val BASE = "https://api.predict.fun/v1"
@@ -28,7 +29,27 @@ object PredictApi {
     suspend fun book(key: String, id: Long): Book = withContext(Dispatchers.IO) {
         val d = get(BASE + "/markets/" + id + "/orderbook", key).optJSONObject("data")
             ?: error("В ответе API нет data")
-        Book(d.optLong("marketId", id), levels(d.optJSONArray("bids")), levels(d.optJSONArray("asks")), d.optLong("updateTimestampMs"))
+        parseBook(d, id)
+    }
+
+    fun parseBook(d: JSONObject, fallbackId: Long = -1L): Book {
+        val settledJson = d.optJSONObject("lastOrderSettled")
+        val settled = settledJson?.let {
+            SettledOrder(
+                id = it.optString("id"),
+                price = it.optString("price").toDoubleOrNull(),
+                kind = it.optString("kind"),
+                side = it.optString("side"),
+                outcome = it.optString("outcome")
+            )
+        }
+        return Book(
+            d.optLong("marketId", fallbackId),
+            levels(d.optJSONArray("bids")),
+            levels(d.optJSONArray("asks")),
+            d.optLong("updateTimestampMs"),
+            settled
+        )
     }
 
     private fun levels(a: JSONArray?): List<Level> {
