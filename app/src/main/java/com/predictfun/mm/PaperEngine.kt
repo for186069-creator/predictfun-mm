@@ -37,6 +37,7 @@ class PaperEngine {
     private var quoteBid: Double? = null
     private var quoteAsk: Double? = null
     private var inventory = 0.0
+    private var averageCost = 0.0
     private var cash = 0.0
     private var feesPaid = 0.0
     private var realizedPnl = 0.0
@@ -76,6 +77,7 @@ class PaperEngine {
         quoteBid = null
         quoteAsk = null
         inventory = 0.0
+        averageCost = 0.0
         cash = 0.0
         feesPaid = 0.0
         realizedPnl = 0.0
@@ -145,21 +147,45 @@ class PaperEngine {
     private fun recordFill(side: String, price: Double, qty: Double, feeBps: Double, time: Long, reason: String) {
         val notional = price * qty
         val fee = notional * feeBps / 10_000.0
-        val oldInventory = inventory
-        val oldAverage = if (oldInventory == 0.0) 0.0 else -cash / oldInventory
         if (side == "BUY") {
-            if (oldInventory < 0.0) {
-                val closeQty = min(qty, -oldInventory)
-                realizedPnl += (oldAverage - price) * closeQty
+            if (inventory < 0.0) {
+                val closeQty = min(qty, -inventory)
+                realizedPnl += (averageCost - price) * closeQty
+                inventory += closeQty
+                if (inventory >= -1e-9) {
+                    inventory = 0.0
+                    averageCost = 0.0
+                }
+                val openQty = qty - closeQty
+                if (openQty > 0.0) {
+                    inventory = openQty
+                    averageCost = price
+                }
+            } else {
+                val newQty = inventory + qty
+                averageCost = if (newQty > 0.0) ((inventory * averageCost) + (qty * price)) / newQty else 0.0
+                inventory = newQty
             }
-            inventory += qty
             cash -= notional + fee
         } else {
-            if (oldInventory > 0.0) {
-                val closeQty = min(qty, oldInventory)
-                realizedPnl += (price - oldAverage) * closeQty
+            if (inventory > 0.0) {
+                val closeQty = min(qty, inventory)
+                realizedPnl += (price - averageCost) * closeQty
+                inventory -= closeQty
+                if (inventory <= 1e-9) {
+                    inventory = 0.0
+                    averageCost = 0.0
+                }
+                val openQty = qty - closeQty
+                if (openQty > 0.0) {
+                    inventory = -openQty
+                    averageCost = price
+                }
+            } else {
+                val newAbsQty = -inventory + qty
+                averageCost = if (newAbsQty > 0.0) (((-inventory) * averageCost) + (qty * price)) / newAbsQty else 0.0
+                inventory -= qty
             }
-            inventory -= qty
             cash += notional - fee
         }
         feesPaid += fee
