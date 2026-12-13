@@ -64,47 +64,6 @@ private fun MainScreen() {
         }
     }
 
-    fun scanTwoSidedMarket() {
-        if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
-        if (markets.isEmpty()) { errorText = "Сначала загрузи рынки."; return }
-        scope.launch {
-            busy = true
-            errorText = null
-            status = "Ищу рынок с BID и ASK…"
-            var found: Market? = null
-            var checked = 0
-            try {
-                for (m in markets) {
-                    checked++
-                    status = "Проверяю стакан $checked из ${markets.size}: ${m.title.take(42)}"
-                    try {
-                        val candidate = PredictApi.book(key, m.id)
-                        if (candidate.bids.isNotEmpty() && candidate.asks.isNotEmpty()) {
-                            found = m
-                            break
-                        }
-                    } catch (t: Throwable) {
-                        val message = t.message.orEmpty()
-                        if (message.contains("HTTP 429")) throw t
-                    }
-                    delay(180)
-                }
-                busy = false
-                if (found != null) {
-                    status = "Найден двухсторонний стакан: ${found!!.title}"
-                    loadBook(found!!)
-                } else {
-                    status = "Проверено рынков: $checked. Двухсторонний стакан не найден."
-                    errorText = "В загруженном списке не найден рынок с обеими сторонами BID и ASK."
-                }
-            } catch (t: Throwable) {
-                busy = false
-                errorText = t.message ?: "Ошибка поиска двухстороннего стакана"
-                status = "Поиск остановлен после проверки $checked рынков"
-            }
-        }
-    }
-
     fun loadBook(m: Market) {
         if (key.isBlank()) { errorText = "Сначала введи API key."; return }
         selected = m
@@ -146,6 +105,47 @@ private fun MainScreen() {
                 status = "Ошибка"
                 wsStatus = "Поток не запущен"
             } finally { busy = false }
+        }
+    }
+
+    fun scanTwoSidedMarket() {
+        if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
+        if (markets.isEmpty()) { errorText = "Сначала загрузи рынки."; return }
+        scope.launch {
+            busy = true
+            errorText = null
+            status = "Ищу рынок с BID и ASK…"
+            var found: Market? = null
+            var checked = 0
+            try {
+                for (m in markets) {
+                    checked++
+                    status = "Проверяю стакан $checked из ${markets.size}: ${m.title.take(42)}"
+                    try {
+                        val candidate = PredictApi.book(key, m.id)
+                        if (candidate.bids.isNotEmpty() && candidate.asks.isNotEmpty()) {
+                            found = m
+                            break
+                        }
+                    } catch (t: Throwable) {
+                        val message = t.message.orEmpty()
+                        if (message.contains("HTTP 429")) throw t
+                    }
+                    delay(180)
+                }
+                busy = false
+                if (found != null) {
+                    status = "Найден двухсторонний стакан: ${found!!.title}"
+                    loadBook(found!!)
+                } else {
+                    status = "Проверено рынков: $checked. Двухсторонний стакан не найден."
+                    errorText = "В загруженном списке не найден рынок с обеими сторонами BID и ASK."
+                }
+            } catch (t: Throwable) {
+                busy = false
+                errorText = t.message ?: "Ошибка поиска двухстороннего стакана"
+                status = "Поиск остановлен после проверки $checked рынков"
+            }
         }
     }
 
