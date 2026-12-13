@@ -11,9 +11,20 @@ data class Market(val id: Long, val title: String, val status: String)
 data class Level(val price: Double, val shares: Double)
 data class SettledOrder(val id: String, val price: Double?, val kind: String, val side: String, val outcome: String)
 data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long, val lastSettled: SettledOrder? = null)
+data class MatchMakerFill(
+    val side: String,
+    val price: Double?,
+    val shares: Double?,
+    val outcomeIndex: Int?,
+    val outcomeTokenId: String,
+    val signer: String,
+    val orderHash: String
+)
 data class MarketTrade(
     val id: String, val marketId: Long, val price: Double?, val shares: Double?,
-    val executedAt: String, val takerSide: String, val txHash: String
+    val executedAt: String, val takerSide: String, val takerPrice: Double?,
+    val takerOutcomeIndex: Int?, val takerTokenId: String,
+    val makers: List<MatchMakerFill>, val txHash: String
 )
 
 object PredictApi {
@@ -36,25 +47,45 @@ object PredictApi {
         parseBook(d, id)
     }
 
-    suspend fun marketMatches(key: String, marketId: Long, executedAfter: Long = 0L): List<MarketTrade> =
+    suspend fun marketMatches(key: String, marketId: Long): List<MarketTrade> =
         withContext(Dispatchers.IO) {
-            val url = BASE + "/orders/matches?marketId=" + marketId + "&first=50" +
-                if (executedAfter > 0L) "&executedAfter=" + executedAfter else ""
-            val rows = get(url, key).optJSONArray("data") ?: JSONArray()
+            val rows = get(BASE + "/orders/matches?marketId=" + marketId + "&first=50", key)
+                .optJSONArray("data") ?: JSONArray()
             buildList {
                 for (i in 0 until rows.length()) {
                     val row = rows.optJSONObject(i) ?: continue
+                    val taker = row.optJSONObject("taker")
+                    val makersJson = row.optJSONArray("makers") ?: JSONArray()
+                    val makers = buildList {
+                        for (j in 0 until makersJson.length()) {
+                            val maker = makersJson.optJSONObject(j) ?: continue
+                            val outcome = maker.optJSONObject("outcome")
+                            add(MatchMakerFill(
+                                side = maker.optString("quoteType"),
+                                price = maker.optString("price").toDoubleOrNull()?.div(1e18),
+                                shares = maker.optString("amount").toDoubleOrNull()?.div(1e18),
+                                outcomeIndex = outcome?.optInt("indexSet"),
+                                outcomeTokenId = outcome?.optString("onChainId").orEmpty(),
+                                signer = maker.optString("signer"),
+                                orderHash = maker.optString("hash")
+                            ))
+                        }
+                    }
+                    val takerOutcome = taker?.optJSONObject("outcome")
                     val id = row.optString("settlementId").ifBlank {
                         row.optString("transactionHash") + ":" + row.optString("executedAt")
                     }
-                    val taker = row.optJSONObject("taker")
                     add(MarketTrade(
                         id = id,
                         marketId = row.optJSONObject("market")?.optLong("id", marketId) ?: marketId,
-                        price = row.optString("priceExecuted").toDoubleOrNull(),
+                        price = row.optString("priceExecuted").toDoubleOrNull()?.div(1e18),
                         shares = row.optString("amountFilled").toDoubleOrNull()?.div(1e18),
                         executedAt = row.optString("executedAt"),
                         takerSide = taker?.optString("quoteType").orEmpty(),
+                        takerPrice = taker?.optString("price")?.toDoubleOrNull()?.div(1e18),
+                        takerOutcomeIndex = takerOutcome?.optInt("indexSet"),
+                        takerTokenId = takerOutcome?.optString("onChainId").orEmpty(),
+                        makers = makers,
                         txHash = row.optString("transactionHash")
                     ))
                 }
