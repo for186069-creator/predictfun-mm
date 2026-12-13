@@ -2,6 +2,7 @@ package com.predictfun.mm
 
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.abs
 
 data class PaperFill(
     val side: String,
@@ -16,6 +17,8 @@ data class PaperSnapshot(
     val running: Boolean,
     val bidQuote: Double?,
     val askQuote: Double?,
+    val bidQueueAhead: Double,
+    val askQueueAhead: Double,
     val inventory: Double,
     val cash: Double,
     val feesPaid: Double,
@@ -36,6 +39,11 @@ class PaperEngine {
     private var running = false
     private var quoteBid: Double? = null
     private var quoteAsk: Double? = null
+    private var bidQueueAhead = 0.0
+    private var askQueueAhead = 0.0
+    private var bidQuotePlacedAtMs = 0L
+    private var askQuotePlacedAtMs = 0L
+    private val seenMatchIds = linkedSetOf<String>()
     private var inventory = 0.0
     private var averageCost = 0.0
     private var cash = 0.0
@@ -66,6 +74,8 @@ class PaperEngine {
         running = false
         quoteBid = null
         quoteAsk = null
+        bidQueueAhead = 0.0
+        askQueueAhead = 0.0
         note = "PAPER остановлен; виртуальная позиция сохранена."
         return snapshot()
     }
@@ -75,6 +85,11 @@ class PaperEngine {
         running = false
         quoteBid = null
         quoteAsk = null
+        bidQueueAhead = 0.0
+        askQueueAhead = 0.0
+        bidQuotePlacedAtMs = 0L
+        askQuotePlacedAtMs = 0L
+        seenMatchIds.clear()
         inventory = 0.0
         averageCost = 0.0
         cash = 0.0
@@ -121,10 +136,31 @@ class PaperEngine {
     }
 
     @Synchronized
+    fun onMarketTrades(trades: List<MarketTrade>): PaperSnapshot {
+        if (!running) return snapshot()
+        for (trade in trades.sortedBy { it.executedAtMs }) {
+            if (trade.id.isBlank() || !seenMatchIds.add(trade.id)) continue
+            if (seenMatchIds.size > 1000) seenMatchIds.remove(seenMatchIds.first())
+            for (maker in trade.makers) {
+                if (maker.outcomeIndex != 1 || maker.shares == null || maker.price == null || !maker.shares.isFinite() || maker.shares <= 0.0) continue
+                val side = maker.side.lowercase()
+                val makerPrice = maker.price
+                if (side == "bid" && quoteBid != null && trade.executedAtMs > bidQuotePlacedAtMs && abs(makerPrice - quoteBid!!) < 0.0000005) {
+                    bidQueueAhead = (bidQueueAhead - maker.shares).coerceAtLeast(0.0)
+                }
+                if (side == "ask" && quoteAsk != null && trade.executedAtMs > askQuotePlacedAtMs && abs(makerPrice - quoteAsk!!) < 0.0000005) {
+                    askQueueAhead = (askQueueAhead - maker.shares).coerceAtLeast(0.0)
+                }
+            }
+        }
+        note = "Очередь оценена по подтверждённым maker-match событиям. Исполнения PAPER пока не засчитываются."
+        return snapshot()
+    }
+    @Synchronized
     fun snapshot(): PaperSnapshot {
         val equity = mark?.let { cash + inventory * it }
         return PaperSnapshot(
-            running, quoteBid, quoteAsk, inventory, cash, feesPaid,
+            running, quoteBid, quoteAsk, bidQueueAhead, askQueueAhead, inventory, cash, feesPaid,
             realizedPnl, mark, equity, fills.toList(), note
         )
     }
@@ -160,8 +196,18 @@ class PaperEngine {
             quoteAsk = null
             return
         }
+        val bidChanged = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005
+        val askChanged = quoteAsk == null || abs(quoteAsk!! - ask) >= 0.0000005
         quoteBid = bid
         quoteAsk = ask
+        if (bidChanged) {
+            bidQueueAhead = book.bids.filter { abs(it.price - bid) < 0.0000005 }.sumOf { it.shares }
+            bidQuotePlacedAtMs = System.currentTimeMillis()
+        }
+        if (askChanged) {
+            askQueueAhead = book.asks.filter { abs(it.price - ask) < 0.0000005 }.sumOf { it.shares }
+            askQuotePlacedAtMs = System.currentTimeMillis()
+        }
     }
 
     private fun midpoint(book: Book): Double? {
