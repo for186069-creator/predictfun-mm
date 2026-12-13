@@ -110,4 +110,21 @@ class PaperEngineTest {
         assertFalse(stopped.running)
         assertTrue(stopped.note.contains("АВАРИЙНАЯ ОСТАНОВКА"))
     }
+
+    @Test
+    fun oneSidedBookAutomaticallyStopsPaper() {
+        val engine = PaperEngine()
+        engine.start(book(), 5.0, 0.0)
+        val oneSided = Book(77L, listOf(Level(0.50, 10.0)), emptyList(), 2L)
+        val state = engine.onBook(oneSided, 5.0, 0.0)
+        assertFalse(state.running)
+        assertTrue(state.note.contains("Нет двухстороннего стакана"))
+        assertEquals(null, state.bidQuote)
+        assertEquals(null, state.askQuote)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun startRejectsCrossedBook() {
+        PaperEngine().start(book(0.60, 0.50), 5.0, 0.0)
+    }
 }
