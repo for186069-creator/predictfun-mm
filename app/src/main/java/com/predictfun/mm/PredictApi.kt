@@ -168,9 +168,10 @@ internal fun makerAmountToShares(quoteType: String, amountWei: String, priceWei:
     val amount = amountWei.toDoubleOrNull()?.div(1e18) ?: return null
     val price = priceWei.toDoubleOrNull()?.div(1e18) ?: return null
     if (!amount.isFinite() || amount <= 0.0 || !price.isFinite() || price <= 0.0) return null
-    return when {
+    val shares = when {
         quoteType.equals("Bid", ignoreCase = true) -> amount / price
         quoteType.equals("Ask", ignoreCase = true) -> amount
         else -> null
-    }.takeIf { it.isFinite() && it > 0.0 }
+    }
+    return shares?.takeIf { it.isFinite() && it > 0.0 }
 }
