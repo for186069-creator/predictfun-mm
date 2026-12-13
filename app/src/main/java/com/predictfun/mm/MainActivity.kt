@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
 private fun MainScreen() {
     var key by remember { mutableStateOf("") }
     var markets by remember { mutableStateOf(emptyList<Market>()) }
+    var scanResults by remember { mutableStateOf(emptyList<MarketAssessment>()) }
     var selected by remember { mutableStateOf<Market?>(null) }
     var book by remember { mutableStateOf<Book?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -197,6 +198,28 @@ private fun MainScreen() {
         }
     }
 
+    fun scanQualityMarkets() {
+        if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
+        if (markets.isEmpty()) { errorText = "Сначала загрузи рынки."; return }
+        scope.launch {
+            busy = true
+            errorText = null
+            scanResults = emptyList()
+            status = "Сканирую качество рынков (до 25)…"
+            try {
+                scanResults = MarketScanner.scan(key, markets) { current, total, title ->
+                    status = "Сканирование $current/$total: " + title.take(42)
+                }
+                val eligible = scanResults.count { it.eligible }
+                status = "Проверено: " + scanResults.size + " · прошли фильтры: " + eligible
+                if (eligible == 0) errorText = "Подходящих рынков не найдено. Не ослабляй фильтры только ради запуска."
+            } catch (t: Throwable) {
+                errorText = t.message ?: "Ошибка сканирования"
+                status = "Сканирование остановлено"
+            } finally { busy = false }
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -226,10 +249,28 @@ private fun MainScreen() {
 
         Text("Открытые рынки (" + markets.size + ")", fontWeight = FontWeight.Bold)
         OutlinedButton(
-            onClick = { scanTwoSidedMarket() },
+            onClick = { scanQualityMarkets() },
             enabled = !busy && markets.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
-        ) { Text(if (busy) "Проверка рынков…" else "Найти рынок с BID + ASK") }
+        ) { Text(if (busy) "Сканирование…" else "Найти активные рынки (30 минут)") }
+        if (scanResults.isNotEmpty()) {
+            Text("Рейтинг рынков · проверено до 25", fontWeight = FontWeight.Bold)
+            scanResults.forEach { result ->
+                Card(
+                    Modifier.fillMaxWidth().clickable(enabled = result.eligible) { loadBook(result.market) }
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(result.market.title, fontWeight = FontWeight.Medium)
+                        Text(if (result.eligible) "ПОДХОДИТ · балл %.1f/100".format(Locale.US, result.score) else "НЕ ДОПУЩЕН")
+                        Text("Сделок 30м: ${result.recentMatchCount} · объём: %.2f shares".format(Locale.US, result.recentVolumeShares))
+                        Text("Глубина top-3: BID %.1f / ASK %.1f shares".format(Locale.US, result.bidDepthShares, result.askDepthShares))
+                        Text("Спред: " + (if (result.spread.isFinite()) "%.2f%%".format(Locale.US, result.spread * 100.0) else "—"))
+                        Text(result.reason, style = MaterialTheme.typography.bodySmall)
+                        if (result.eligible) Text("Нажми, чтобы открыть этот рынок", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         markets.forEach { m ->
             Card(Modifier.fillMaxWidth().clickable { loadBook(m) }) {
                 Column(Modifier.padding(12.dp)) {
