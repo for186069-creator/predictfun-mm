@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.Instant
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +45,10 @@ private fun MainScreen() {
     var wsStatus by remember { mutableStateOf("WebSocket не подключён") }
     var lastSettledLabel by remember { mutableStateOf("Нет данных о последнем settlement") }
     var lastSettledId by remember { mutableStateOf("") }
+    var marketTrades by remember { mutableStateOf(emptyList<MarketTrade>()) }
+    var matchStatus by remember { mutableStateOf("Лента сделок ещё не загружена") }
+    var matchJob by remember { mutableStateOf<Job?>(null) }
+    var lastMatchTime by remember { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
@@ -69,6 +74,11 @@ private fun MainScreen() {
         selected = m
         socketJob?.cancel()
         socketJob = null
+        matchJob?.cancel()
+        matchJob = null
+        marketTrades = emptyList()
+        lastMatchTime = 0L
+        matchStatus = "Загружаю публичные сделки…"
         wsStatus = "Подключение…"
         scope.launch {
             busy = true
@@ -84,6 +94,22 @@ private fun MainScreen() {
                     lastSettledLabel = "${settled.id} · ${settled.side} ${settled.outcome} @ ${settled.price ?: "—"} · ${settled.kind}"
                 }
                 status = "REST стакан загружен"
+                matchJob = scope.launch {
+                    matchStatus = "Получаю публичные сделки рынка…"
+                    while (selected?.id == m.id) {
+                        try {
+                            val freshTrades = PredictApi.marketMatches(key, m.id, lastMatchTime)
+                            if (freshTrades.isNotEmpty()) {
+                                marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
+                                val newest = freshTrades.mapNotNull { runCatching { Instant.parse(it.executedAt).toEpochMilli() }.getOrNull() }.maxOrNull() ?: 0L
+                                if (newest > lastMatchTime) lastMatchTime = newest
+                                matchStatus = "Получено публичных сделок: " + marketTrades.size
+                            } else if (marketTrades.isEmpty()) matchStatus = "Пока нет сделок в ответе API"
+                            else matchStatus = "Ожидание новых сделок · " + marketTrades.size + " в истории"
+                        } catch (t: Throwable) { matchStatus = "Ошибка ленты сделок: " + (t.message ?: "сеть") }
+                        delay(8000)
+                    }
+                }
                 socketJob = PredictSocket.stream(
                     scope, key, m.id,
                     onBook = { liveBook ->
