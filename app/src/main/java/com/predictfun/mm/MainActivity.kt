@@ -52,6 +52,7 @@ private fun MainScreen() {
     var marketTrades by remember { mutableStateOf(emptyList<MarketTrade>()) }
     var matchStatus by remember { mutableStateOf("Лента сделок ещё не загружена") }
     var knownMatchIds by remember { mutableStateOf(emptySet<String>()) }
+    var matchHistoryInitialized by remember { mutableStateOf(false) }
     var newMatchesSinceOpen by remember { mutableIntStateOf(0) }
     var latestMatchTimeMs by remember { mutableLongStateOf(0L) }
     var matchJob by remember { mutableStateOf<Job?>(null) }
@@ -86,6 +87,7 @@ private fun MainScreen() {
         matchJob = null
         marketTrades = emptyList()
         knownMatchIds = emptySet()
+        matchHistoryInitialized = false
         newMatchesSinceOpen = 0
         latestMatchTimeMs = 0L
         matchStatus = "Загружаю публичные сделки…"
@@ -109,10 +111,11 @@ private fun MainScreen() {
                     while (selected?.id == m.id) {
                         try {
                             val freshTrades = PredictApi.marketMatches(key, m.id)
+                            val firstPoll = !matchHistoryInitialized
+                            val newlySeen = freshTrades.filter { it.id.isNotBlank() && it.id !in knownMatchIds }
+                            if (!firstPoll) newMatchesSinceOpen += newlySeen.size
+                            matchHistoryInitialized = true
                             if (freshTrades.isNotEmpty()) {
-                                val firstPoll = knownMatchIds.isEmpty()
-                                val newlySeen = freshTrades.filter { it.id.isNotBlank() && it.id !in knownMatchIds }
-                                if (!firstPoll) newMatchesSinceOpen += newlySeen.size
                                 knownMatchIds = (knownMatchIds + freshTrades.map { it.id }).toList().takeLast(500).toSet()
                                 latestMatchTimeMs = maxOf(latestMatchTimeMs, freshTrades.maxOfOrNull { it.executedAtMs } ?: 0L)
                                 marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
@@ -317,6 +320,7 @@ private fun MainScreen() {
                     enabled = !paperState.running, modifier = Modifier.fillMaxWidth()
                 )
                 Text("Maker fee: 0 bps по документации Predict.fun. Автостоп при mark-to-market убытке; лимит позиции ограничивает инвентарь.")
+                Text("Старт доступен только после подтверждения живого обновления WebSocket.", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
@@ -331,7 +335,7 @@ private fun MainScreen() {
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
-                        enabled = !paperState.running && !busy,
+                        enabled = !paperState.running && !busy && wsStatus == "WebSocket: стакан обновляется",
                         modifier = Modifier.weight(1f)
                     ) { Text("Старт PAPER") }
                     OutlinedButton(
