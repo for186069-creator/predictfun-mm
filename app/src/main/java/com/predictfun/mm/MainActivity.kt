@@ -143,8 +143,7 @@ private fun MainScreen() {
                     },
                     onStatus = {
                         wsStatus = it
-                        if (paperState.running &&
-                            (it.startsWith("WebSocket отключён") || it.startsWith("WebSocket закрыт"))) {
+                        if (paperState.running && it != "WebSocket: стакан обновляется") {
                             paperState = paper.stop()
                         }
                     }
