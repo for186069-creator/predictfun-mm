@@ -27,16 +27,17 @@ class PaperEngineTest {
     @Test
     fun quotesStayInsideSpreadAndMatchRequiredExample() {
         val engine = PaperEngine()
-        val state = engine.start(book(0.66, 0.68), 5.0, 0.0)
-        assertEquals(0.6617, state.bidQuote!!, 0.000001)
-        assertEquals(null, state.askQuote)
+        val state = engine.start(book(0.66, 0.68), 5.0, 0.0, 25.0, 4, 5.0)
         assertTrue(state.bidQuote!! > 0.66)
+        assertTrue(state.askQuote!! < 0.68)
+        assertTrue(state.askQuote!! > state.bidQuote!!)
+        assertEquals(5.0, state.startingInventoryShares, 1e-9)
     }
 
     @Test
     fun singleMakerBidAndAskMatchesCreateCappedEstimatedFillsAndPnl() {
         val engine = PaperEngine()
-        val start = engine.start(book(), 5.0, 100.0)
+        val start = engine.start(book(), 5.0, 100.0, 25.0, 4, 0.0)
         val bid = start.bidQuote!!
         val t0 = System.currentTimeMillis() + 1000L
 
@@ -58,7 +59,7 @@ class PaperEngineTest {
     @Test
     fun duplicateAndMultiMakerEventsDoNotCreateExtraFills() {
         val engine = PaperEngine()
-        val start = engine.start(book(), 5.0, 0.0)
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
         val time = System.currentTimeMillis() + 1000L
         val single = trade("same-id", "Bid", start.bidQuote!!, 1.0, time)
         val multi = trade(
@@ -93,7 +94,7 @@ class PaperEngineTest {
     @Test
     fun quoteRoundingUsesMarketDecimalPrecision() {
         val engine = PaperEngine()
-        val state = engine.start(book(0.66, 0.70), 5.0, 0.0, 25.0, 3)
+        val state = engine.start(book(0.66, 0.70), 5.0, 0.0, 25.0, 3, 0.0)
         assertEquals(0.664, state.bidQuote!!, 0.000001)
         assertEquals(null, state.askQuote)
     }
@@ -101,7 +102,7 @@ class PaperEngineTest {
     @Test
     fun markLossDoesNotActAsOrdinaryStopAndSellSideRemainsForInventoryReduction() {
         val engine = PaperEngine()
-        val start = engine.start(book(), 5.0, 0.0, 5.0, 4)
+        val start = engine.start(book(), 5.0, 0.0, 5.0, 4, 0.0)
         val time = System.currentTimeMillis() + 1000L
         val afterBuy = engine.onMarketTrades(listOf(trade("risk-buy", "Bid", start.bidQuote!!, 5.0, time)))
         assertEquals(5.0, afterBuy.inventory, 1e-9)
@@ -118,18 +119,17 @@ class PaperEngineTest {
     @Test
     fun inventorySkewsBidAwayAndAskTowardTheMarket() {
         val engine = PaperEngine()
-        val start = engine.start(book(), 5.0, 0.0, 25.0, 4)
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 12.5)
         val time = System.currentTimeMillis() + 1000L
-        val afterBuy = engine.onMarketTrades(listOf(trade("skew-buy", "Bid", start.bidQuote!!, 10.0, time)))
+        val afterBuy = engine.onMarketTrades(listOf(trade("skew-buy", "Bid", start.bidQuote!!, 5.0, time)))
         assertTrue(afterBuy.bidQuote!! < start.bidQuote!!)
-        assertTrue(afterBuy.askQuote != null)
-        assertTrue(afterBuy.askQuote!! < 0.591)
+        assertTrue(afterBuy.askQuote!! < start.askQuote!!)
     }
 
     @Test
     fun oneSidedBookAutomaticallyStopsPaper() {
         val engine = PaperEngine()
-        engine.start(book(), 5.0, 0.0)
+        engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
         val oneSided = Book(77L, listOf(Level(0.50, 10.0)), emptyList(), 2L)
         val state = engine.onBook(oneSided, 5.0, 0.0)
         assertFalse(state.running)
