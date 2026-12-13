@@ -11,6 +11,7 @@ data class MarketAssessment(
 object MarketScanner {
     const val WINDOW_MS = 30L * 60L * 1000L
     const val MAX_MARKETS_PER_SCAN = 25
+    const val MIN_SPREAD = 0.015
     const val MAX_SPREAD = 0.05
     private const val PRICE_EPSILON = 1e-9
 
@@ -26,6 +27,7 @@ object MarketScanner {
             bid == null || ask == null -> "Нет двухстороннего стакана"
             !spread.isFinite() || spread <= 0.0 -> "Некорректный/пересечённый стакан"
             bid.price <= 0.0 || ask.price >= 1.0 -> "Крайняя цена BID/ASK"
+            spread < MIN_SPREAD - PRICE_EPSILON -> "Спред ниже минимальных 1.5 п.п."
             spread > MAX_SPREAD + PRICE_EPSILON -> "Спред выше 5%"
             bidDepth < 20.0 || askDepth < 20.0 -> "Мало глубины: нужно ≥20 shares на каждой стороне"
             recent.size < 3 -> "Мало сделок за 30 минут: " + recent.size + "/3"
@@ -33,7 +35,7 @@ object MarketScanner {
             else -> "Прошёл фильтры активности, спреда и глубины"
         }
         val eligible = reason.startsWith("Прошёл")
-        val spreadScore = if (spread.isFinite()) ((MAX_SPREAD - spread) / MAX_SPREAD).coerceIn(0.0, 1.0) * 25.0 else 0.0
+        val spreadScore = if (spread.isFinite()) ((spread - MIN_SPREAD) / (MAX_SPREAD - MIN_SPREAD)).coerceIn(0.0, 1.0) * 25.0 else 0.0
         val activityScore = (recent.size.coerceAtMost(10) / 10.0) * 30.0
         val volumeScore = (volume / 100.0).coerceIn(0.0, 1.0) * 20.0
         val depthScore = (minOf(bidDepth, askDepth) / 200.0).coerceIn(0.0, 1.0) * 25.0
