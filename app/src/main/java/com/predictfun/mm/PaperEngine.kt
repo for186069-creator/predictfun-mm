@@ -172,6 +172,7 @@ class PaperEngine {
     @Synchronized
     fun onMarketTrades(trades: List<MarketTrade>): PaperSnapshot {
         if (!running) return snapshot()
+        val fillsBefore = fills.size
         for (trade in trades.sortedBy { it.executedAtMs }) {
             if (trade.id.isBlank() || !seenMatchIds.add(trade.id)) continue
             // amountFilled is transaction-level. Multi-maker events cannot be safely
@@ -214,7 +215,7 @@ class PaperEngine {
                 }
             }
         }
-        if (fills.isNotEmpty() && latestBook != null) {
+        if (fills.size > fillsBefore && latestBook != null) {
             // Reprice immediately after inventory changes: reduce the risk-increasing side
             // and make the inventory-reducing side more competitive.
             updateInsideSpreadQuotes(latestBook!!)
