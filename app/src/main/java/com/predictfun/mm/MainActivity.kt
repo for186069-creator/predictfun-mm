@@ -34,7 +34,14 @@ private fun MainScreen() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Не подключено") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var quoteSizeText by remember { mutableStateOf("5") }
+    var feeBpsText by remember { mutableStateOf("100") }
+    val paper = remember { PaperEngine() }
+    var paperState by remember { mutableStateOf(paper.snapshot()) }
     val scope = rememberCoroutineScope()
+
+    fun quoteSize() = quoteSizeText.toDoubleOrNull()
+    fun feeBps() = feeBpsText.toDoubleOrNull()
 
     fun loadMarkets() {
         if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
@@ -57,7 +64,11 @@ private fun MainScreen() {
             busy = true
             errorText = null
             try {
-                book = PredictApi.book(key, m.id)
+                val fresh = PredictApi.book(key, m.id)
+                book = fresh
+                if (paperState.running) {
+                    paperState = paper.onBook(fresh, quoteSize() ?: 5.0, feeBps() ?: 100.0)
+                }
                 status = "Стакан обновлён"
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка загрузки стакана"
@@ -66,7 +77,10 @@ private fun MainScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("PredictFun MM", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Публичные данные Predict.fun · BNB Mainnet")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -76,13 +90,20 @@ private fun MainScreen() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Подключение", fontWeight = FontWeight.Bold)
-                OutlinedTextField(key, { key = it }, label = { Text("Predict.fun API key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    key, { key = it }, label = { Text("Predict.fun API key") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Ключ остаётся только в памяти приложения. Seed-фразу и приватный ключ сюда не вводить.")
-                Button(onClick = { loadMarkets() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Загрузка…" else "Загрузить рынки") }
+                Button(onClick = { loadMarkets() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (busy) "Загрузка…" else "Загрузить рынки")
+                }
                 Text("Статус: " + status)
                 errorText?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
+
         Text("Открытые рынки (" + markets.size + ")", fontWeight = FontWeight.Bold)
         markets.forEach { m ->
             Card(Modifier.fillMaxWidth().clickable { loadBook(m) }) {
@@ -93,6 +114,7 @@ private fun MainScreen() {
                 }
             }
         }
+
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Стакан", fontWeight = FontWeight.Bold)
@@ -103,26 +125,86 @@ private fun MainScreen() {
                 } else {
                     Text("Market ID: " + b.id)
                     Text("Обновление: " + if (b.updated > 0) SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(b.updated)) else "—")
-                    val bid = b.bids.firstOrNull()
-                    val ask = b.asks.firstOrNull()
+                    val bid = b.bids.maxByOrNull { it.price }
+                    val ask = b.asks.minByOrNull { it.price }
                     Text("Best bid YES: " + (bid?.let { "%.4f · %.2f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
                     Text("Best ask YES: " + (ask?.let { "%.4f · %.2f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
                     if (bid != null && ask != null) Text("Спред: %.4f п.п.".format(Locale.US, (ask.price - bid.price) * 100))
                     Text("BIDS", fontWeight = FontWeight.SemiBold)
-                    b.bids.take(8).forEach { Text("%.4f · %.2f".format(Locale.US, it.price, it.shares)) }
+                    b.bids.sortedByDescending { it.price }.take(8).forEach { Text("%.4f · %.2f".format(Locale.US, it.price, it.shares)) }
                     Text("ASKS", fontWeight = FontWeight.SemiBold)
-                    b.asks.take(8).forEach { Text("%.4f · %.2f".format(Locale.US, it.price, it.shares)) }
+                    b.asks.sortedBy { it.price }.take(8).forEach { Text("%.4f · %.2f".format(Locale.US, it.price, it.shares)) }
                     TextButton(onClick = { selected?.let { loadBook(it) } }, enabled = !busy) { Text("Обновить стакан") }
                 }
             }
         }
+
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("PAPER-движок", fontWeight = FontWeight.Bold)
-                Text("Следом добавлю виртуальные двусторонние заявки, очередь, частичные исполнения и учёт комиссий. Пока симуляция сделок не включена.")
-                Text("LIVE OFF: отправки реальных ордеров в приложении нет.")
+                Text("Только виртуальные заявки. Реальные ордера не отправляются.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        quoteSizeText, { quoteSizeText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Размер, shares") }, singleLine = true, modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        feeBpsText, { feeBpsText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Комиссия, bps") }, singleLine = true, modifier = Modifier.weight(1f)
+                    )
+                }
+                Text("100 bps = 1%. Поставь фактическую комиссию площадки после её проверки.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val current = book
+                            val size = quoteSize()
+                            val fee = feeBps()
+                            if (current == null) errorText = "Сначала загрузи стакан."
+                            else if (size == null || size <= 0.0 || fee == null || fee < 0.0 || fee > 1000.0) errorText = "Проверь размер и комиссию."
+                            else try {
+                                paperState = paper.start(current, size, fee)
+                                errorText = null
+                            } catch (t: Throwable) { errorText = t.message }
+                        },
+                        enabled = !paperState.running && !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Старт PAPER") }
+                    OutlinedButton(
+                        onClick = { paperState = paper.stop() },
+                        enabled = paperState.running,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Стоп") }
+                }
+                OutlinedButton(onClick = { paperState = paper.reset() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сбросить PAPER")
+                }
+                Text("Статус: " + paperState.note)
+                Text("Виртуальные котировки: bid " + (paperState.bidQuote?.let { "%.4f".format(Locale.US, it) } ?: "—") +
+                    " / ask " + (paperState.askQuote?.let { "%.4f".format(Locale.US, it) } ?: "—"))
+                Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
+                Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
+                Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
+                Text("Реализованный P&L до комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
+                Text("Mark: " + (paperState.markPrice?.let { "%.4f".format(Locale.US, it) } ?: "—"))
+                Text("Общий P&L по mark (после комиссий): " +
+                    (paperState.equityPnl?.let { "%.6f USDT".format(Locale.US, it) } ?: "—"),
+                    fontWeight = FontWeight.Bold)
+                Text("Последние виртуальные исполнения (" + paperState.fills.size + ")", fontWeight = FontWeight.SemiBold)
+                if (paperState.fills.isEmpty()) Text("Пока нет исполнений.")
+                paperState.fills.take(10).forEach { fill ->
+                    Text(
+                        "${fill.side} ${"%.3f".format(Locale.US, fill.shares)} @ ${"%.4f".format(Locale.US, fill.price)} · fee ${"%.5f".format(Locale.US, fill.fee)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(fill.reason, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Ограничение модели: fill засчитывается только при проходе противоположной лучшей цены через котировку. Снижение объёма очереди само по себе не считается сделкой. Это оценочная симуляция по снимкам, не биржевые подтверждённые исполнения.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
-        Text("Цены стакана — USDT за долю, по оси YES. Данные берутся из официального REST API.", style = MaterialTheme.typography.bodySmall)
+        Text("LIVE OFF. В приложении нет функции отправки реальных ордеров.", style = MaterialTheme.typography.bodySmall)
     }
 }
