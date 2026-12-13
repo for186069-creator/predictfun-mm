@@ -50,6 +50,9 @@ private fun MainScreen() {
     var lastSettledId by remember { mutableStateOf("") }
     var marketTrades by remember { mutableStateOf(emptyList<MarketTrade>()) }
     var matchStatus by remember { mutableStateOf("Лента сделок ещё не загружена") }
+    var knownMatchIds by remember { mutableStateOf(emptySet<String>()) }
+    var newMatchesSinceOpen by remember { mutableIntStateOf(0) }
+    var latestMatchTimeMs by remember { mutableLongStateOf(0L) }
     var matchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -80,6 +83,9 @@ private fun MainScreen() {
         matchJob?.cancel()
         matchJob = null
         marketTrades = emptyList()
+        knownMatchIds = emptySet()
+        newMatchesSinceOpen = 0
+        latestMatchTimeMs = 0L
         matchStatus = "Загружаю публичные сделки…"
         wsStatus = "Подключение…"
         scope.launch {
@@ -102,11 +108,16 @@ private fun MainScreen() {
                         try {
                             val freshTrades = PredictApi.marketMatches(key, m.id)
                             if (freshTrades.isNotEmpty()) {
+                                val firstPoll = knownMatchIds.isEmpty()
+                                val newlySeen = freshTrades.filter { it.id.isNotBlank() && it.id !in knownMatchIds }
+                                if (!firstPoll) newMatchesSinceOpen += newlySeen.size
+                                knownMatchIds = (knownMatchIds + freshTrades.map { it.id }).takeLast(500).toSet()
+                                latestMatchTimeMs = maxOf(latestMatchTimeMs, freshTrades.maxOfOrNull { it.executedAtMs } ?: 0L)
                                 marketTrades = (freshTrades + marketTrades).distinctBy { it.id }.take(30)
                                 if (paperState.running) paperState = paper.onMarketTrades(freshTrades)
-                                matchStatus = "Получено публичных match-событий: " + marketTrades.size
-                            } else if (marketTrades.isEmpty()) matchStatus = "Пока нет сделок в ответе API"
-                            else matchStatus = "Ожидание новых сделок · " + marketTrades.size + " в истории"
+                                matchStatus = "Исторических событий: " + marketTrades.size + " · новых с открытия: " + newMatchesSinceOpen
+                            } else if (marketTrades.isEmpty()) matchStatus = "API не вернул match-событий"
+                            else matchStatus = "Новых событий нет · всего в истории: " + marketTrades.size
                         } catch (t: Throwable) { matchStatus = "Ошибка ленты сделок: " + (t.message ?: "сеть") }
                         delay(8000)
                     }
@@ -256,6 +267,8 @@ private fun MainScreen() {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Публичная лента сделок", fontWeight = FontWeight.Bold)
                 Text(matchStatus, style = MaterialTheme.typography.bodySmall)
+                Text("Последняя сделка API: " + if (latestMatchTimeMs > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(latestMatchTimeMs)) else "нет данных", style = MaterialTheme.typography.bodySmall)
+                Text("Новых match-событий после открытия рынка: " + newMatchesSinceOpen, style = MaterialTheme.typography.bodySmall)
                 if (marketTrades.isEmpty()) {
                     Text("Нет подтверждённых сделок в полученных данных.")
                 } else {
@@ -326,6 +339,8 @@ private fun MainScreen() {
                             appendLine("Статус: " + status)
                             appendLine("WebSocket: " + wsStatus)
                             appendLine("Лента сделок: " + matchStatus)
+                            appendLine("Последняя сделка API: " + if (latestMatchTimeMs > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(latestMatchTimeMs)) else "нет данных")
+                            appendLine("Новых match-событий после открытия: " + newMatchesSinceOpen)
                             appendLine("Best BID: " + (book?.bids?.maxByOrNull { it.price }?.let { "%.4f / %.3f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
                             appendLine("Best ASK: " + (book?.asks?.minByOrNull { it.price }?.let { "%.4f / %.3f shares".format(Locale.US, it.price, it.shares) } ?: "нет"))
                             appendLine("PAPER: " + paperState.note)
