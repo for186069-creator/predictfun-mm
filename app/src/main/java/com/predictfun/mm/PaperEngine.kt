@@ -26,7 +26,6 @@ data class PaperSnapshot(
     val markPrice: Double?,
     val equityPnl: Double?,
     val maxInventoryShares: Double,
-    val maxLossUsdt: Double,
     val fills: List<PaperFill>,
     val note: String
 )
@@ -47,7 +46,6 @@ class PaperEngine {
     private var askQuotePlacedAtMs = 0L
     private var quoteSize = 5.0
     private var maxInventoryShares = 25.0
-    private var maxLossUsdt = 5.0
     private var feeRate = 0.0
     private var tickDecimals = 4
     private var bidRemaining = 0.0
@@ -62,19 +60,18 @@ class PaperEngine {
     private val fills = mutableListOf<PaperFill>()
     private var lastBookTime = 0L
     private var lastMarketId = -1L
+    private var latestBook: Book? = null
     private var note = "Остановлен"
 
     @Synchronized
     fun start(book: Book, quoteSize: Double, feeBps: Double,
               maxInventoryShares: Double = quoteSize * 5.0,
-              tickDecimals: Int = 4, maxLossUsdt: Double = 5.0): PaperSnapshot {
+              tickDecimals: Int = 4): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
         require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
         this.tickDecimals = tickDecimals
-        require(maxLossUsdt > 0.0 && maxLossUsdt.isFinite()) { "Лимит убытка должен быть больше нуля" }
-        this.maxLossUsdt = maxLossUsdt
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
         require(midpoint(book) != null) { "Некорректный стакан: ASK должен быть выше BID" }
         this.quoteSize = quoteSize
@@ -83,10 +80,10 @@ class PaperEngine {
         running = true
         lastMarketId = book.id
         lastBookTime = book.updated
+        latestBook = book
         mark = midpoint(book)
         updateInsideSpreadQuotes(book)
-        if (checkRiskLimit()) return snapshot()
-        note = "PAPER-котировки рассчитаны внутри спреда: bid +8.5%, ask -9.0% от ширины спреда."
+        note = "PAPER запущен: котировки адаптируются к инвентарю; BUY ограничен лимитом позиции, SELL доступен для разгрузки."
         return snapshot()
     }
 
@@ -124,6 +121,7 @@ class PaperEngine {
         fills.clear()
         lastBookTime = 0L
         lastMarketId = -1L
+        latestBook = null
         note = "PAPER статистика сброшена."
         return snapshot()
     }
@@ -153,6 +151,7 @@ class PaperEngine {
         require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
         this.tickDecimals = tickDecimals
         mark = midpoint(book)
+        latestBook = book
         if (mark == null) {
             running = false
             clearQuotes()
@@ -161,11 +160,11 @@ class PaperEngine {
         }
         updateInsideSpreadQuotes(book)
         if (book.updated > 0) lastBookTime = book.updated
-        if (checkRiskLimit()) return snapshot()
-        if (quoteBid == null || quoteAsk == null) {
-            note = "Спред слишком узкий или некорректный: безопасные внутренние котировки не выставлены."
-        } else {
-            note = "Живой стакан обновлён. PAPER bid/ask стоят внутри спреда; исполнения оцениваются по одиночным maker-match."
+        note = when {
+            quoteBid == null && quoteAsk != null -> "Инвентарь у лимита или BUY временно выключен; оставлен SELL для разгрузки."
+            quoteBid != null && quoteAsk == null -> "BUY активен; SELL появится после накопления позиции."
+            quoteBid == null && quoteAsk == null -> "Нет допустимых котировок внутри текущего спреда."
+            else -> "Котировки пересчитаны с учётом инвентаря; исполнения PAPER остаются оценочными."
         }
         return snapshot()
     }
@@ -215,23 +214,13 @@ class PaperEngine {
                 }
             }
         }
-        if (checkRiskLimit()) return snapshot()
-        note = "PAPER: " + fills.size + " оценочных исполнений. Точное место виртуальной заявки в очереди неизвестно."
-        return snapshot()
-    }
-
-    private fun checkRiskLimit(): Boolean {
-        val equity = mark?.let { cash + inventory * it } ?: return false
-        if (equity <= -maxLossUsdt) {
-            running = false
-            quoteBid = null; quoteAsk = null
-            bidRemaining = 0.0; askRemaining = 0.0
-            bidQueueAhead = 0.0; askQueueAhead = 0.0
-            note = "АВАРИЙНАЯ ОСТАНОВКА PAPER: mark-to-market убыток достиг лимита " +
-                "%.2f USDT".format(java.util.Locale.US, maxLossUsdt)
-            return true
+        if (fills.isNotEmpty() && latestBook != null) {
+            // Reprice immediately after inventory changes: reduce the risk-increasing side
+            // and make the inventory-reducing side more competitive.
+            updateInsideSpreadQuotes(latestBook!!)
         }
-        return false
+        note = "PAPER: " + fills.size + " оценочных исполнений. Котировки сдвинуты по инвентарю; очередь виртуальной заявки неизвестна."
+        return snapshot()
     }
 
     private fun recordBuy(qty: Double, price: Double, time: Long) {
@@ -263,61 +252,71 @@ class PaperEngine {
         val equity = mark?.let { cash + inventory * it }
         return PaperSnapshot(
             running, quoteBid, quoteAsk, bidQueueAhead, askQueueAhead, inventory, cash, feesPaid,
-            realizedPnl, mark, equity, maxInventoryShares, maxLossUsdt, fills.toList(), note
+            realizedPnl, mark, equity, maxInventoryShares, fills.toList(), note
         )
     }
 
     /**
-     * Hardcoded inside-spread placement:
-     * BUY moves 8.5% of spread up from best bid.
-     * SELL moves 9.0% of spread down from best ask.
-     * Tick size comes from market decimalPrecision (defaults to 4).
-     * Example: 0.6600 / 0.6800 -> 0.6617 / 0.6782.
+     * Inventory-aware maker quoting.
+     * At zero inventory only BUY is quoted. As inventory grows, BUY moves
+     * away from the market and SELL moves toward it. At the hard inventory
+     * cap BUY is disabled while SELL remains available to reduce exposure.
      */
     private fun updateInsideSpreadQuotes(book: Book) {
         val bestBid = book.bids.maxOfOrNull { it.price }
         val bestAsk = book.asks.minOfOrNull { it.price }
         if (bestBid == null || bestAsk == null || !bestBid.isFinite() || !bestAsk.isFinite()) {
-            quoteBid = null
-            quoteAsk = null
-            bidQueueAhead = 0.0
-            askQueueAhead = 0.0
+            clearQuotes()
             return
         }
         val spread = bestAsk - bestBid
         val tick = Math.pow(10.0, -tickDecimals.toDouble())
         if (spread <= 2.0 * tick || bestBid < 0.0 || bestAsk > 1.0) {
-            quoteBid = null
-            quoteAsk = null
-            bidQueueAhead = 0.0
-            askQueueAhead = 0.0
+            clearQuotes()
             return
         }
-        val rawBid = bestBid + spread * 0.085
-        val rawAsk = bestAsk - spread * 0.090
-        val bid = ceil(rawBid / tick - 1e-9) * tick
-        val ask = floor(rawAsk / tick + 1e-9) * tick
-        if (bid <= bestBid || ask >= bestAsk || bid >= ask) {
+
+        val inventoryRatio = (inventory / maxInventoryShares).coerceIn(0.0, 1.0)
+        val canBuy = inventory < maxInventoryShares - 1e-9
+        val canSell = inventory > 1e-9
+
+        val bidFraction = 0.085 - 0.080 * inventoryRatio
+        val askFraction = 0.090 + 0.100 * inventoryRatio
+        val candidateBid = if (canBuy) ceil((bestBid + spread * bidFraction) / tick - 1e-9) * tick else null
+        val candidateAsk = if (canSell) floor((bestAsk - spread * askFraction) / tick + 1e-9) * tick else null
+
+        var bid = candidateBid?.takeIf { it > bestBid && it < bestAsk }
+        var ask = candidateAsk?.takeIf { it > bestBid && it < bestAsk }
+        // If rounding or an unusually narrow spread makes the quotes cross,
+        // sacrifice BUY first: it increases inventory, whereas SELL reduces it.
+        if (bid != null && ask != null && bid >= ask) bid = null
+
+        if (bid == null) {
             quoteBid = null
-            quoteAsk = null
+            bidRemaining = 0.0
             bidQueueAhead = 0.0
+        } else {
+            val changed = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005 || bidRemaining <= 0.0
+            quoteBid = bid
+            if (changed) {
+                bidQueueAhead = book.bids.filter { abs(it.price - bid) < 0.0000005 }.sumOf { it.shares }
+                bidQuotePlacedAtMs = System.currentTimeMillis()
+                bidRemaining = minOf(quoteSize, (maxInventoryShares - inventory).coerceAtLeast(0.0))
+            }
+        }
+
+        if (ask == null) {
+            quoteAsk = null
+            askRemaining = 0.0
             askQueueAhead = 0.0
-            return
-        }
-        val bidChanged = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005 || bidRemaining <= 0.0
-        val askChanged = quoteAsk == null || abs(quoteAsk!! - ask) >= 0.0000005 ||
-            (inventory > 0.0 && askRemaining <= 0.0)
-        quoteBid = bid
-        quoteAsk = ask
-        if (bidChanged) {
-            bidQueueAhead = book.bids.filter { abs(it.price - bid) < 0.0000005 }.sumOf { it.shares }
-            bidQuotePlacedAtMs = System.currentTimeMillis()
-            bidRemaining = quoteSize
-        }
-        if (askChanged) {
-            askQueueAhead = book.asks.filter { abs(it.price - ask) < 0.0000005 }.sumOf { it.shares }
-            askQuotePlacedAtMs = System.currentTimeMillis()
-            askRemaining = minOf(quoteSize, inventory)
+        } else {
+            val changed = quoteAsk == null || abs(quoteAsk!! - ask) >= 0.0000005 || askRemaining <= 0.0
+            quoteAsk = ask
+            if (changed) {
+                askQueueAhead = book.asks.filter { abs(it.price - ask) < 0.0000005 }.sumOf { it.shares }
+                askQuotePlacedAtMs = System.currentTimeMillis()
+                askRemaining = minOf(quoteSize, inventory)
+            }
         }
     }
 
