@@ -58,6 +58,24 @@ jobs:
       - name: Build debug APK
         run: gradle testDebugUnitTest assembleDebug
 
+      - name: Android 13 emulator install and launch smoke test
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n com.predictfun.mm/.MainActivity
+            sleep 10
+            adb shell pidof com.predictfun.mm
+            if adb logcat -d -s AndroidRuntime:E | grep -q "FATAL EXCEPTION"; then
+              adb logcat -d -s AndroidRuntime:E
+              exit 1
+            fi
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
