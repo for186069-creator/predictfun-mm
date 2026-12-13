@@ -7,7 +7,7 @@ import org.junit.Test
 
 class MarketScannerTest {
     private fun market() = Market(101L, "Test market", "OPEN", 4)
-    private fun book(bid: Double = 0.50, ask: Double = 0.55) = Book(
+    private fun book(bid: Double = 0.50, ask: Double = 0.52) = Book(
         101L, listOf(Level(bid, 100.0), Level(bid - 0.01, 50.0)),
         listOf(Level(ask, 100.0), Level(ask + 0.01, 50.0)), 100L
     )
@@ -30,6 +30,15 @@ class MarketScannerTest {
         val result = MarketScanner.assess(market(), book(0.02, 0.99), trades(now), now)
         assertFalse(result.eligible)
         assertTrue(result.reason.contains("Спред выше"))
+        assertEquals(0.0, result.score, 1e-9)
+    }
+
+
+    @Test fun spreadBelowMinimumIsRejected() {
+        val now = System.currentTimeMillis()
+        val result = MarketScanner.assess(market(), book(0.50, 0.512), trades(now), now)
+        assertFalse(result.eligible)
+        assertTrue(result.reason.contains("ниже минимальных 1.5"))
         assertEquals(0.0, result.score, 1e-9)
     }
 
