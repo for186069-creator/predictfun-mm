@@ -16,6 +16,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 object PredictSocket {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +38,7 @@ object PredictSocket {
         val topic = "predictOrderbook/$marketId"
         while (isActive) {
             val ended = CompletableDeferred<Unit>()
+            val lastMessageAt = AtomicLong(System.currentTimeMillis())
             onMain { onStatus(if (attempt == 0) "Подключение WebSocket…" else "Переподключение WebSocket ($attempt)…") }
             val request = Request.Builder()
                 .url("wss://ws.predict.fun/ws")
@@ -45,6 +47,7 @@ object PredictSocket {
 
             val socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    lastMessageAt.set(System.currentTimeMillis())
                     attempt = 0
                     onMain { onStatus("WebSocket подключён; подписка на стакан…") }
                     webSocket.send(
@@ -57,6 +60,7 @@ object PredictSocket {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    lastMessageAt.set(System.currentTimeMillis())
                     try {
                         val message = JSONObject(text)
                         when {
@@ -101,9 +105,21 @@ object PredictSocket {
                 }
             })
 
+            val watchdog = scope.launch(Dispatchers.IO) {
+                while (isActive && !ended.isCompleted) {
+                    delay(10_000)
+                    if (System.currentTimeMillis() - lastMessageAt.get() > 60_000L) {
+                        onMain { onStatus("WebSocket отключён: нет heartbeat/данных более 60 секунд") }
+                        socket.cancel()
+                        ended.complete(Unit)
+                        break
+                    }
+                }
+            }
             try {
                 ended.await()
             } finally {
+                watchdog.cancel()
                 socket.cancel()
             }
             if (isActive) {
