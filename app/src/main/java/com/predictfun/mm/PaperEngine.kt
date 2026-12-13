@@ -46,6 +46,7 @@ class PaperEngine {
     private var quoteSize = 5.0
     private var maxInventoryShares = 25.0
     private var feeRate = 0.0
+    private var tickDecimals = 4
     private var bidRemaining = 0.0
     private var askRemaining = 0.0
     private val seenMatchIds = linkedSetOf<String>()
@@ -62,10 +63,13 @@ class PaperEngine {
 
     @Synchronized
     fun start(book: Book, quoteSize: Double, feeBps: Double,
-              maxInventoryShares: Double = quoteSize * 5.0): PaperSnapshot {
+              maxInventoryShares: Double = quoteSize * 5.0,
+              tickDecimals: Int = 4): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
+        require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
+        this.tickDecimals = tickDecimals
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
         this.quoteSize = quoteSize
         this.maxInventoryShares = maxInventoryShares
@@ -73,6 +77,8 @@ class PaperEngine {
         running = true
         lastMarketId = book.id
         lastBookTime = book.updated
+        require(tickDecimals in 0..6) { "Некорректная точность цены рынка" }
+        this.tickDecimals = tickDecimals
         mark = midpoint(book)
         updateInsideSpreadQuotes(book)
         note = "PAPER-котировки рассчитаны внутри спреда: bid +8.5%, ask -9.0% от ширины спреда."
@@ -118,7 +124,7 @@ class PaperEngine {
     }
 
     @Synchronized
-    fun onBook(book: Book, quoteSize: Double, feeBps: Double): PaperSnapshot {
+    fun onBook(book: Book, quoteSize: Double, feeBps: Double, tickDecimals: Int = this.tickDecimals): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
         if (!running) return snapshot()
@@ -237,7 +243,7 @@ class PaperEngine {
      * Hardcoded inside-spread placement:
      * BUY moves 8.5% of spread up from best bid.
      * SELL moves 9.0% of spread down from best ask.
-     * Tick size: 0.0001.
+     * Tick size comes from market decimalPrecision (defaults to 4).
      * Example: 0.6600 / 0.6800 -> 0.6617 / 0.6782.
      */
     private fun updateInsideSpreadQuotes(book: Book) {
@@ -251,7 +257,7 @@ class PaperEngine {
             return
         }
         val spread = bestAsk - bestBid
-        val tick = 0.0001
+        val tick = Math.pow(10.0, -tickDecimals.toDouble())
         if (spread <= 2.0 * tick || bestBid < 0.0 || bestAsk > 1.0) {
             quoteBid = null
             quoteAsk = null
