@@ -270,8 +270,9 @@ class PaperEngine {
             askQueueAhead = 0.0
             return
         }
-        val bidChanged = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005
-        val askChanged = quoteAsk == null || abs(quoteAsk!! - ask) >= 0.0000005
+        val bidChanged = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005 || bidRemaining <= 0.0
+        val askChanged = quoteAsk == null || abs(quoteAsk!! - ask) >= 0.0000005 ||
+            (inventory > 0.0 && askRemaining <= 0.0)
         quoteBid = bid
         quoteAsk = ask
         if (bidChanged) {
