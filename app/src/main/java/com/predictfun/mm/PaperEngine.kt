@@ -30,10 +30,10 @@ data class PaperSnapshot(
 )
 
 /**
- * Conservative PAPER quote and queue tracker.
- * It estimates volume ahead from the book at quote placement and reduces it
- * only with confirmed maker match events at the exact price and YES outcome.
- * It deliberately does not infer our own fills from public trades.
+ * PAPER quote, inventory and accounting simulator.
+ * Public maker-match events provide trade flow, not proof of our hypothetical
+ * order's queue priority. Fills are estimates and are labeled as such.
+ * Multi-maker transactions are ignored because per-maker fill allocation is absent.
  */
 class PaperEngine {
     private var running = false
@@ -146,7 +146,7 @@ class PaperEngine {
         if (quoteBid == null || quoteAsk == null) {
             note = "Спред слишком узкий или некорректный: безопасные внутренние котировки не выставлены."
         } else {
-            note = "Живой стакан обновлён. PAPER bid/ask стоят внутри спреда; исполнения пока не моделируются."
+            note = "Живой стакан обновлён. PAPER bid/ask стоят внутри спреда; исполнения оцениваются по одиночным maker-match."
         }
         return snapshot()
     }
