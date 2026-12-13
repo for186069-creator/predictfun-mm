@@ -41,7 +41,7 @@ private fun MainScreen() {
     var status by remember { mutableStateOf("Не подключено") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
-    var feeBpsText by remember { mutableStateOf("0") }
+    var maxInventoryText by remember { mutableStateOf("25") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
@@ -58,7 +58,7 @@ private fun MainScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
-    fun feeBps() = feeBpsText.toDoubleOrNull()
+    fun maxInventory() = maxInventoryText.toDoubleOrNull()
 
     fun loadMarkets() {
         if (key.isBlank()) { errorText = "Нужен API key Predict.fun"; return }
@@ -95,7 +95,7 @@ private fun MainScreen() {
                 val fresh = PredictApi.book(key, m.id)
                 book = fresh
                 if (paperState.running) {
-                    paperState = paper.onBook(fresh, quoteSize() ?: 5.0, feeBps() ?: 100.0)
+                    paperState = paper.onBook(fresh, quoteSize() ?: 5.0, 0.0)
                 }
                 fresh.lastSettled?.let { settled ->
                     lastSettledId = settled.id
@@ -296,24 +296,24 @@ private fun MainScreen() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         quoteSizeText, { quoteSizeText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Размер, shares") }, singleLine = true, modifier = Modifier.weight(1f)
+                        label = { Text("Размер заявки, shares") }, singleLine = true, enabled = !paperState.running, modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
-                        feeBpsText, { feeBpsText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Комиссия, bps") }, singleLine = true, modifier = Modifier.weight(1f)
+                        maxInventoryText, { maxInventoryText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Лимит позиции, shares") }, singleLine = true, enabled = !paperState.running, modifier = Modifier.weight(1f)
                     )
                 }
-                Text("100 bps = 1%. Поставь фактическую комиссию площадки после её проверки.")
+                Text("Maker fee: 0 bps по документации Predict.fun. Лимит позиции ограничивает накопление инвентаря.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
                             val current = book
                             val size = quoteSize()
-                            val fee = feeBps()
+                            val maxPosition = maxInventory()
                             if (current == null) errorText = "Сначала загрузи стакан."
-                            else if (size == null || size <= 0.0 || fee == null || fee < 0.0 || fee > 1000.0) errorText = "Проверь размер и комиссию."
+                            else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size) errorText = "Проверь размер заявки и лимит позиции."
                             else try {
-                                paperState = paper.start(current, size, fee)
+                                paperState = paper.start(current, size, 0.0, maxPosition)
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
@@ -359,7 +359,7 @@ private fun MainScreen() {
                                 appendLine("${t.executedAt} | ${t.takerSide} | price=${t.price} | shares=${t.shares} | makers=${t.makers.size} | tx=${t.txHash}")
                                 t.makers.take(3).forEach { m -> appendLine("  maker ${m.side} @ ${m.price} / ${m.shares}") }
                             }
-                            appendLine("Примечание: это диагностический отчёт; PAPER и LIVE не являются реальной торговлей.")
+                            appendLine("Примечание: PAPER fills — оценка, не реальные исполнения; LIVE выключен.")
                         }
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("PredictFun MM report", report))
@@ -376,7 +376,7 @@ private fun MainScreen() {
                 Text("Позиция: %.4f shares".format(Locale.US, paperState.inventory))
                 Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
-                Text("Реализованный P&L до комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
+                Text("Реализованный P&L после комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
                 Text("Mark: " + (paperState.markPrice?.let { "%.4f".format(Locale.US, it) } ?: "—"))
                 Text("Общий P&L по mark (после комиссий): " +
                     (paperState.equityPnl?.let { "%.6f USDT".format(Locale.US, it) } ?: "—"),
@@ -391,7 +391,7 @@ private fun MainScreen() {
                     Text(fill.reason, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    "Это оценка очереди, не точная позиция в matching engine: отмены и приоритеты сторонних заявок не всегда видны. Публичные match-события уменьшают объём перед нами только по точной цене и YES maker-side. Собственные PAPER-исполнения пока не засчитываются; размер и комиссия пока не влияют на P&L.",
+                    "Это оценка очереди, не точная позиция в matching engine: отмены и приоритеты сторонних заявок не всегда видны. Публичные match-события уменьшают объём перед нами только по точной цене и YES maker-side. PAPER-исполнения являются оценкой по одиночным maker-match, а не доказанными исполнениями нашей заявки. Размер заявки и лимит позиции учитываются.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
