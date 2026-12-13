@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 
 data class Market(val id: Long, val title: String, val status: String)
 data class Level(val price: Double, val shares: Double)
@@ -22,7 +23,7 @@ data class MatchMakerFill(
 )
 data class MarketTrade(
     val id: String, val marketId: Long, val price: Double?, val shares: Double?,
-    val executedAt: String, val takerSide: String, val takerPrice: Double?,
+    val executedAt: String, val executedAtMs: Long, val takerSide: String, val takerPrice: Double?,
     val takerOutcomeIndex: Int?, val takerTokenId: String,
     val makers: List<MatchMakerFill>, val txHash: String
 )
@@ -81,6 +82,7 @@ object PredictApi {
                         price = row.optString("priceExecuted").toDoubleOrNull()?.div(1e18),
                         shares = row.optString("amountFilled").toDoubleOrNull()?.div(1e18),
                         executedAt = row.optString("executedAt"),
+                        executedAtMs = runCatching { Instant.parse(row.optString("executedAt")).toEpochMilli() }.getOrDefault(0L),
                         takerSide = taker?.optString("quoteType").orEmpty(),
                         takerPrice = taker?.optString("price")?.toDoubleOrNull()?.div(1e18),
                         takerOutcomeIndex = takerOutcome?.optInt("indexSet"),
