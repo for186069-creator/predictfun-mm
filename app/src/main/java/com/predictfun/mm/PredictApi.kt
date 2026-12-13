@@ -50,7 +50,7 @@ object PredictApi {
 
     suspend fun marketMatches(key: String, marketId: Long): List<MarketTrade> =
         withContext(Dispatchers.IO) {
-            val rows = get(BASE + "/orders/matches?marketId=" + marketId + "&first=50", key)
+            val rows = get(BASE + "/orders/matches?marketId=" + marketId + "&first=150", key)
                 .optJSONArray("data") ?: JSONArray()
             buildList {
                 for (i in 0 until rows.length()) {
