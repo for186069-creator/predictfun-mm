@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,6 +39,10 @@ private fun MainScreen() {
     var feeBpsText by remember { mutableStateOf("100") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
+    var socketJob by remember { mutableStateOf<Job?>(null) }
+    var wsStatus by remember { mutableStateOf("WebSocket не подключён") }
+    var lastSettledLabel by remember { mutableStateOf("Нет данных о последнем settlement") }
+    var lastSettledId by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
@@ -59,7 +64,11 @@ private fun MainScreen() {
     }
 
     fun loadBook(m: Market) {
+        if (key.isBlank()) { errorText = "Сначала введи API key."; return }
         selected = m
+        socketJob?.cancel()
+        socketJob = null
+        wsStatus = "Подключение…"
         scope.launch {
             busy = true
             errorText = null
@@ -69,10 +78,31 @@ private fun MainScreen() {
                 if (paperState.running) {
                     paperState = paper.onBook(fresh, quoteSize() ?: 5.0, feeBps() ?: 100.0)
                 }
-                status = "Стакан обновлён"
+                fresh.lastSettled?.let { settled ->
+                    lastSettledId = settled.id
+                    lastSettledLabel = "${settled.id} · ${settled.side} ${settled.outcome} @ ${settled.price ?: "—"} · ${settled.kind}"
+                }
+                status = "REST стакан загружен"
+                socketJob = PredictSocket.stream(
+                    scope, key, m.id,
+                    onBook = { liveBook ->
+                        book = liveBook
+                        if (paperState.running) {
+                            paperState = paper.onBook(liveBook, quoteSize() ?: 5.0, feeBps() ?: 100.0)
+                        }
+                        liveBook.lastSettled?.let { settled ->
+                            if (settled.id.isNotBlank() && settled.id != lastSettledId) {
+                                lastSettledId = settled.id
+                                lastSettledLabel = "${settled.id} · ${settled.side} ${settled.outcome} @ ${settled.price ?: "—"} · ${settled.kind}"
+                            }
+                        }
+                    },
+                    onStatus = { wsStatus = it }
+                )
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка загрузки стакана"
                 status = "Ошибка"
+                wsStatus = "Поток не запущен"
             } finally { busy = false }
         }
     }
@@ -119,6 +149,15 @@ private fun MainScreen() {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Стакан", fontWeight = FontWeight.Bold)
                 Text(selected?.title ?: "Рынок не выбран")
+                Text("Live feed: " + wsStatus, style = MaterialTheme.typography.bodySmall)
+                Text("Последний settlement из стакана: " + lastSettledLabel, style = MaterialTheme.typography.bodySmall)
+                if (socketJob != null) {
+                    TextButton(onClick = {
+                        socketJob?.cancel()
+                        socketJob = null
+                        wsStatus = "WebSocket отключён вручную"
+                    }) { Text("Отключить live feed") }
+                }
                 val b = book
                 if (b == null) {
                     Text("Выбери рынок из списка.")
@@ -200,7 +239,7 @@ private fun MainScreen() {
                     Text(fill.reason, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    "Ограничение модели: fill засчитывается только при проходе противоположной лучшей цены через котировку. Снижение объёма очереди само по себе не считается сделкой. Это оценочная симуляция по снимкам, не биржевые подтверждённые исполнения.",
+                    "Исполнения пока намеренно не засчитываются. Публичный стакан и lastOrderSettled не дают полной ленты сделок и не подтверждают очередь нашей виртуальной заявки. Баланс и P&L останутся нулевыми, пока не будет надёжного источника исполнений.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
