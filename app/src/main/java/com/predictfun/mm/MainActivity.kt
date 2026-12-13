@@ -41,7 +41,7 @@ private fun MainScreen() {
     var status by remember { mutableStateOf("Не подключено") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
-    var feeBpsText by remember { mutableStateOf("100") }
+    var feeBpsText by remember { mutableStateOf("0") }
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
