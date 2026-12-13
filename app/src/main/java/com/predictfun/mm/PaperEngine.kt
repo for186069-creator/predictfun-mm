@@ -321,6 +321,12 @@ class PaperEngine {
         }
     }
 
+    private fun clearQuotes() {
+        quoteBid = null; quoteAsk = null
+        bidRemaining = 0.0; askRemaining = 0.0
+        bidQueueAhead = 0.0; askQueueAhead = 0.0
+    }
+
     private fun midpoint(book: Book): Double? {
         val bid = book.bids.maxOfOrNull { it.price } ?: return null
         val ask = book.asks.minOfOrNull { it.price } ?: return null
