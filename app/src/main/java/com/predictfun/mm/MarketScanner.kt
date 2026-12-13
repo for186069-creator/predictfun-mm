@@ -24,14 +24,14 @@ object MarketScanner {
             bid == null || ask == null -> "Нет двухстороннего стакана"
             !spread.isFinite() || spread <= 0.0 -> "Некорректный/пересечённый стакан"
             bid.price <= 0.0 || ask.price >= 1.0 -> "Крайняя цена BID/ASK"
-            spread > 0.15 -> "Спред выше 15%"
+            spread > 0.05 -> "Спред выше 5%"
             bidDepth < 20.0 || askDepth < 20.0 -> "Мало глубины: нужно ≥20 shares на каждой стороне"
             recent.size < 3 -> "Мало сделок за 30 минут: " + recent.size + "/3"
             volume < 10.0 -> "Малый объём за 30 минут: " + "%.2f".format(java.util.Locale.US, volume) + "/10 shares"
             else -> "Прошёл фильтры активности, спреда и глубины"
         }
         val eligible = reason.startsWith("Прошёл")
-        val spreadScore = if (spread.isFinite()) ((0.15 - spread) / 0.15).coerceIn(0.0, 1.0) * 25.0 else 0.0
+        val spreadScore = if (spread.isFinite()) ((0.05 - spread) / 0.05).coerceIn(0.0, 1.0) * 25.0 else 0.0
         val activityScore = (recent.size.coerceAtMost(10) / 10.0) * 30.0
         val volumeScore = (volume / 100.0).coerceIn(0.0, 1.0) * 20.0
         val depthScore = (minOf(bidDepth, askDepth) / 200.0).coerceIn(0.0, 1.0) * 25.0
