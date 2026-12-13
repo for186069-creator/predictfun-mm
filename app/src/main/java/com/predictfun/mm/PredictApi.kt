@@ -61,10 +61,13 @@ object PredictApi {
                         for (j in 0 until makersJson.length()) {
                             val maker = makersJson.optJSONObject(j) ?: continue
                             val outcome = maker.optJSONObject("outcome")
+                            val makerSide = maker.optString("quoteType")
+                            val makerPriceWei = maker.optString("price")
+                            val makerAmountWei = maker.optString("amount")
                             add(MatchMakerFill(
-                                side = maker.optString("quoteType"),
-                                price = maker.optString("price").toDoubleOrNull()?.div(1e18),
-                                shares = maker.optString("amount").toDoubleOrNull()?.div(1e18),
+                                side = makerSide,
+                                price = makerPriceWei.toDoubleOrNull()?.div(1e18),
+                                shares = makerAmountToShares(makerSide, makerAmountWei, makerPriceWei),
                                 outcomeIndex = outcome?.optInt("indexSet"),
                                 outcomeTokenId = outcome?.optString("onChainId").orEmpty(),
                                 signer = maker.optString("signer"),
@@ -154,4 +157,20 @@ object PredictApi {
             c.disconnect()
         }
     }
+}
+
+
+/**
+ * Predict signed makerAmount is USDT for a BUY/Bid and shares for a SELL/Ask.
+ * Match amountFilled is separately expressed in shares. Normalize maker size to shares.
+ */
+internal fun makerAmountToShares(quoteType: String, amountWei: String, priceWei: String): Double? {
+    val amount = amountWei.toDoubleOrNull()?.div(1e18) ?: return null
+    val price = priceWei.toDoubleOrNull()?.div(1e18) ?: return null
+    if (!amount.isFinite() || amount <= 0.0 || !price.isFinite() || price <= 0.0) return null
+    return when {
+        quoteType.equals("Bid", ignoreCase = true) -> amount / price
+        quoteType.equals("Ask", ignoreCase = true) -> amount
+        else -> null
+    }.takeIf { it.isFinite() && it > 0.0 }
 }
