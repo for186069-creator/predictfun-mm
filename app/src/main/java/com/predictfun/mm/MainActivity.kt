@@ -95,7 +95,7 @@ private fun MainScreen() {
                 val fresh = PredictApi.book(key, m.id)
                 book = fresh
                 if (paperState.running) {
-                    paperState = paper.onBook(fresh, quoteSize() ?: 5.0, 0.0)
+                    paperState = paper.onBook(fresh, quoteSize() ?: 5.0, 0.0, m.decimalPrecision)
                 }
                 fresh.lastSettled?.let { settled ->
                     lastSettledId = settled.id
@@ -313,7 +313,7 @@ private fun MainScreen() {
                             if (current == null) errorText = "Сначала загрузи стакан."
                             else if (size == null || size <= 0.0 || maxPosition == null || maxPosition < size) errorText = "Проверь размер заявки и лимит позиции."
                             else try {
-                                paperState = paper.start(current, size, 0.0, maxPosition)
+                                paperState = paper.start(current, size, 0.0, maxPosition, selected?.decimalPrecision ?: 4)
                                 errorText = null
                             } catch (t: Throwable) { errorText = t.message }
                         },
