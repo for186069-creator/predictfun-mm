@@ -101,8 +101,11 @@ object PredictSocket {
                 }
             })
 
-            ended.await()
-            socket.cancel()
+            try {
+                ended.await()
+            } finally {
+                socket.cancel()
+            }
             if (isActive) {
                 attempt = (attempt + 1).coerceAtMost(6)
                 val waitMs = (1000L shl (attempt - 1)).coerceAtMost(30000L)
