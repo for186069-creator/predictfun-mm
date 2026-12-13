@@ -127,6 +127,42 @@ class PaperEngineTest {
     }
 
     @Test
+    fun startingInventoryCreatesBothQuotesAndCannotSellBelowZero() {
+        val engine = PaperEngine()
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 3.0)
+        assertTrue(start.bidQuote != null)
+        val firstAsk = start.askQuote!!
+        assertEquals(3.0, start.inventory, 1e-9)
+        assertEquals(0.0, start.equityPnl!!, 1e-9)
+
+        val time = System.currentTimeMillis() + 1000L
+        val afterFirstSell = engine.onMarketTrades(
+            listOf(trade("initial-sell-1", "Ask", firstAsk, 2.0, time))
+        )
+        assertEquals(1.0, afterFirstSell.inventory, 1e-9)
+        assertTrue(afterFirstSell.askQuote != null)
+
+        val secondAsk = afterFirstSell.askQuote!!
+        val afterSecondSell = engine.onMarketTrades(
+            listOf(trade("initial-sell-2", "Ask", secondAsk, 10.0, time + 2000L))
+        )
+        assertEquals(0.0, afterSecondSell.inventory, 1e-9)
+        assertEquals(null, afterSecondSell.askQuote)
+        assertTrue(afterSecondSell.inventory >= 0.0)
+    }
+
+    @Test
+    fun belowTargetInventoryMakesBidMoreCompetitiveAndAskLessCompetitive() {
+        val lowInventoryEngine = PaperEngine()
+        val neutralEngine = PaperEngine()
+        val low = lowInventoryEngine.start(book(), 5.0, 0.0, 25.0, 4, 2.5)
+        val neutral = neutralEngine.start(book(), 5.0, 0.0, 25.0, 4, 12.5)
+
+        assertTrue(low.bidQuote!! > neutral.bidQuote!!)
+        assertTrue(low.askQuote!! > neutral.askQuote!!)
+    }
+
+    @Test
     fun oneSidedBookAutomaticallyStopsPaper() {
         val engine = PaperEngine()
         engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
