@@ -127,7 +127,7 @@ private fun MainScreen() {
                     onBook = { liveBook ->
                         book = liveBook
                         if (paperState.running) {
-                            paperState = paper.onBook(liveBook, quoteSize() ?: 5.0, feeBps() ?: 100.0)
+                            paperState = paper.onBook(liveBook, quoteSize() ?: 5.0, 0.0, selected?.decimalPrecision ?: 4)
                         }
                         liveBook.lastSettled?.let { settled ->
                             if (settled.id.isNotBlank() && settled.id != lastSettledId) {
