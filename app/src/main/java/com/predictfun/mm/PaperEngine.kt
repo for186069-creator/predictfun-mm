@@ -30,10 +30,10 @@ data class PaperSnapshot(
 )
 
 /**
- * Conservative snapshot-based PAPER model.
- * A quote is filled only after the opposite best price trades through it.
- * Book-size reductions are NOT treated as executions because cancellations
- * cannot be distinguished from trades using snapshots alone.
+ * Conservative PAPER quote and queue tracker.
+ * It estimates volume ahead from the book at quote placement and reduces it
+ * only with confirmed maker match events at the exact price and YES outcome.
+ * It deliberately does not infer our own fills from public trades.
  */
 class PaperEngine {
     private var running = false
@@ -113,6 +113,8 @@ class PaperEngine {
             running = false
             quoteBid = null
             quoteAsk = null
+            bidQueueAhead = 0.0
+            askQueueAhead = 0.0
             return snapshot()
         }
         if (book.bids.isEmpty() || book.asks.isEmpty()) {
@@ -178,6 +180,8 @@ class PaperEngine {
         if (bestBid == null || bestAsk == null || !bestBid.isFinite() || !bestAsk.isFinite()) {
             quoteBid = null
             quoteAsk = null
+            bidQueueAhead = 0.0
+            askQueueAhead = 0.0
             return
         }
         val spread = bestAsk - bestBid
@@ -185,6 +189,8 @@ class PaperEngine {
         if (spread <= 2.0 * tick || bestBid < 0.0 || bestAsk > 1.0) {
             quoteBid = null
             quoteAsk = null
+            bidQueueAhead = 0.0
+            askQueueAhead = 0.0
             return
         }
         val rawBid = bestBid + spread * 0.085
@@ -194,6 +200,8 @@ class PaperEngine {
         if (bid <= bestBid || ask >= bestAsk || bid >= ask) {
             quoteBid = null
             quoteAsk = null
+            bidQueueAhead = 0.0
+            askQueueAhead = 0.0
             return
         }
         val bidChanged = quoteBid == null || abs(quoteBid!! - bid) >= 0.0000005
