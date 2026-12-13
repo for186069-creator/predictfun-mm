@@ -265,7 +265,7 @@ private fun MainScreen() {
                         Text("Сделок 30м: ${result.recentMatchCount} · объём: %.2f shares".format(Locale.US, result.recentVolumeShares))
                         Text("Глубина top-3: BID %.1f / ASK %.1f shares".format(Locale.US, result.bidDepthShares, result.askDepthShares))
                         Text("Спред: " + (if (result.spread.isFinite()) "%.2f%%".format(Locale.US, result.spread * 100.0) else "—"))
-                        Text(result.reason, style = MaterialTheme.typography.bodySmall)
+                        Text(if (result.eligible) result.reason else result.rejectionReasons.joinToString("\n• ", prefix = "• "), style = MaterialTheme.typography.bodySmall)
                         if (result.eligible) Text("Нажми, чтобы открыть этот рынок", style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -399,7 +399,7 @@ private fun MainScreen() {
                             appendLine("=== ПОЛНЫЙ ОТЧЁТ СКАНЕРА ===")
                             appendLine("Проверено рынков: " + scanResults.size)
                             appendLine("Прошли фильтры: " + scanResults.count { it.eligible })
-                            appendLine("Порог сканера: спред <= 5%, минимум 3 match-события за 30 минут, объём >= 10 shares, глубина top-3 >= 20 shares с каждой стороны.")
+                            appendLine("Порог сканера: спред 1.5–5.0 п.п., минимум 3 match-события за 30 минут, объём >= 10 shares, глубина top-3 >= 20 shares с каждой стороны.")
                             if (scanResults.isEmpty()) appendLine("Результатов сканера пока нет.")
                             scanResults.forEachIndexed { index, r ->
                                 appendLine("")
@@ -408,7 +408,7 @@ private fun MainScreen() {
                                 appendLine("Match за 30м: ${r.recentMatchCount} | объём: ${"%.3f".format(Locale.US, r.recentVolumeShares)} shares")
                                 appendLine("Глубина top-3: BID ${"%.3f".format(Locale.US, r.bidDepthShares)} / ASK ${"%.3f".format(Locale.US, r.askDepthShares)} shares")
                                 appendLine("Спред: " + (if (r.spread.isFinite()) "${"%.4f".format(Locale.US, r.spread * 100.0)}%" else "нет данных"))
-                                appendLine("Причина: ${r.reason}")
+                                appendLine("Причины отказа: " + if (r.rejectionReasons.isEmpty()) "нет" else r.rejectionReasons.joinToString(" | "))
                             }
                             appendLine("")
                             appendLine("=== ТОРГОВЫЙ ЭКРАН ===")
