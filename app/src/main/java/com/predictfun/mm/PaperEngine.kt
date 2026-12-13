@@ -43,6 +43,11 @@ class PaperEngine {
     private var askQueueAhead = 0.0
     private var bidQuotePlacedAtMs = 0L
     private var askQuotePlacedAtMs = 0L
+    private var quoteSize = 5.0
+    private var maxInventoryShares = 25.0
+    private var feeRate = 0.0
+    private var bidRemaining = 0.0
+    private var askRemaining = 0.0
     private val seenMatchIds = linkedSetOf<String>()
     private var inventory = 0.0
     private var averageCost = 0.0
@@ -59,7 +64,11 @@ class PaperEngine {
     fun start(book: Book, quoteSize: Double, feeBps: Double): PaperSnapshot {
         require(quoteSize > 0.0 && quoteSize.isFinite()) { "Размер заявки должен быть больше нуля" }
         require(feeBps >= 0.0 && feeBps <= 1000.0) { "Комиссия должна быть от 0 до 1000 bps" }
+        require(maxInventoryShares >= quoteSize && maxInventoryShares.isFinite()) { "Лимит позиции должен быть не меньше размера одной заявки" }
         require(book.bids.isNotEmpty() && book.asks.isNotEmpty()) { "Для запуска нужны обе стороны стакана" }
+        this.quoteSize = quoteSize
+        this.maxInventoryShares = maxInventoryShares
+        feeRate = feeBps / 10_000.0
         running = true
         lastMarketId = book.id
         lastBookTime = book.updated
@@ -74,6 +83,8 @@ class PaperEngine {
         running = false
         quoteBid = null
         quoteAsk = null
+        bidRemaining = 0.0
+        askRemaining = 0.0
         bidQueueAhead = 0.0
         askQueueAhead = 0.0
         note = "PAPER остановлен; виртуальная позиция сохранена."
@@ -89,6 +100,8 @@ class PaperEngine {
         askQueueAhead = 0.0
         bidQuotePlacedAtMs = 0L
         askQuotePlacedAtMs = 0L
+        bidRemaining = 0.0
+        askRemaining = 0.0
         seenMatchIds.clear()
         inventory = 0.0
         averageCost = 0.0
@@ -142,35 +155,74 @@ class PaperEngine {
         if (!running) return snapshot()
         for (trade in trades.sortedBy { it.executedAtMs }) {
             if (trade.id.isBlank() || !seenMatchIds.add(trade.id)) continue
-            // The API exposes maker.amount (the maker order size) but only one
-            // transaction-level amountFilled. Per-maker fill quantities are not
-            // provided. Do not allocate a multi-maker transaction to one order.
-            if (trade.makers.size != 1) continue
+            // amountFilled is transaction-level. Multi-maker events cannot be safely
+            // allocated to one maker order, so they are deliberately ignored.
+            if (trade.executedAtMs <= 0L || trade.makers.size != 1) continue
             val maker = trade.makers.single()
-            if (maker.outcomeIndex != 1 || maker.shares == null || maker.price == null ||
-                !maker.shares.isFinite() || maker.shares <= 0.0) continue
-            val transactionFill = trade.shares ?: continue
-            if (!transactionFill.isFinite() || transactionFill <= 0.0) continue
-            // With exactly one maker, the transaction fill can be attributed to
-            // that maker, capped by its reported order amount.
-            val attributableFill = minOf(transactionFill, maker.shares)
-            if (attributableFill <= 0.0) continue
-            val side = maker.side.lowercase()
-            val makerPrice = maker.price
-            if (trade.executedAtMs > bidQuotePlacedAtMs &&
-                side == "bid" && quoteBid != null &&
-                abs(makerPrice - quoteBid!!) < 0.0000005) {
-                bidQueueAhead = (bidQueueAhead - attributableFill).coerceAtLeast(0.0)
-            }
-            if (trade.executedAtMs > askQuotePlacedAtMs &&
-                side == "ask" && quoteAsk != null &&
-                abs(makerPrice - quoteAsk!!) < 0.0000005) {
-                askQueueAhead = (askQueueAhead - attributableFill).coerceAtLeast(0.0)
+            val price = maker.price ?: continue
+            val makerAmount = maker.shares ?: continue
+            val transactionAmount = trade.shares ?: continue
+            if (maker.outcomeIndex != 1 || !price.isFinite() || price !in 0.0..1.0 ||
+                !makerAmount.isFinite() || makerAmount <= 0.0 ||
+                !transactionAmount.isFinite() || transactionAmount <= 0.0) continue
+            val flow = minOf(transactionAmount, makerAmount)
+            when {
+                maker.side.equals("bid", true) && quoteBid != null &&
+                    trade.executedAtMs > bidQuotePlacedAtMs && abs(price - quoteBid!!) < 0.0000005 -> {
+                    val executable = (flow - bidQueueAhead).coerceAtLeast(0.0)
+                    bidQueueAhead = (bidQueueAhead - flow).coerceAtLeast(0.0)
+                    val room = (maxInventoryShares - inventory).coerceAtLeast(0.0)
+                    val qty = minOf(executable, bidRemaining, room)
+                    if (qty > 0.0) {
+                        recordBuy(qty, price, trade.executedAtMs)
+                        bidRemaining = (bidRemaining - qty).coerceAtLeast(0.0)
+                        if (askRemaining <= 0.0) {
+                            askRemaining = minOf(quoteSize, inventory)
+                            askQuotePlacedAtMs = trade.executedAtMs
+                            askQueueAhead = 0.0
+                        }
+                    }
+                }
+                maker.side.equals("ask", true) && quoteAsk != null &&
+                    trade.executedAtMs > askQuotePlacedAtMs && abs(price - quoteAsk!!) < 0.0000005 -> {
+                    val executable = (flow - askQueueAhead).coerceAtLeast(0.0)
+                    askQueueAhead = (askQueueAhead - flow).coerceAtLeast(0.0)
+                    val qty = minOf(executable, askRemaining, inventory)
+                    if (qty > 0.0) {
+                        recordSell(qty, price, trade.executedAtMs)
+                        askRemaining = (askRemaining - qty).coerceAtLeast(0.0)
+                    }
+                }
             }
         }
-        note = "Очередь обновляется только по match-событиям с одним maker; многомейкерные сделки пропускаются. PAPER-исполнения не моделируются."
+        note = "PAPER: " + fills.size + " оценочных исполнений. Точное место виртуальной заявки в очереди неизвестно."
         return snapshot()
     }
+
+    private fun recordBuy(qty: Double, price: Double, time: Long) {
+        val notional = qty * price
+        val fee = notional * feeRate
+        val oldCost = inventory * averageCost
+        inventory += qty
+        averageCost = (oldCost + notional + fee) / inventory
+        cash -= notional + fee
+        feesPaid += fee
+        fills.add(PaperFill("BUY", price, qty, fee, time,
+            "Оценка по одиночному публичному maker BID-match сверх оценённой очереди."))
+    }
+
+    private fun recordSell(qty: Double, price: Double, time: Long) {
+        val notional = qty * price
+        val fee = notional * feeRate
+        cash += notional - fee
+        realizedPnl += notional - fee - averageCost * qty
+        inventory = (inventory - qty).coerceAtLeast(0.0)
+        if (inventory <= 1e-9) { inventory = 0.0; averageCost = 0.0 }
+        feesPaid += fee
+        fills.add(PaperFill("SELL", price, qty, fee, time,
+            "Оценка по одиночному публичному maker ASK-match; ограничено имеющейся позицией."))
+    }
+
     @Synchronized
     fun snapshot(): PaperSnapshot {
         val equity = mark?.let { cash + inventory * it }
@@ -224,10 +276,12 @@ class PaperEngine {
         if (bidChanged) {
             bidQueueAhead = book.bids.filter { abs(it.price - bid) < 0.0000005 }.sumOf { it.shares }
             bidQuotePlacedAtMs = System.currentTimeMillis()
+            bidRemaining = quoteSize
         }
         if (askChanged) {
             askQueueAhead = book.asks.filter { abs(it.price - ask) < 0.0000005 }.sumOf { it.shares }
             askQuotePlacedAtMs = System.currentTimeMillis()
+            askRemaining = minOf(quoteSize, inventory)
         }
     }
 
