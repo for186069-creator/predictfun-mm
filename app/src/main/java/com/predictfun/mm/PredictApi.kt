@@ -11,6 +11,10 @@ data class Market(val id: Long, val title: String, val status: String)
 data class Level(val price: Double, val shares: Double)
 data class SettledOrder(val id: String, val price: Double?, val kind: String, val side: String, val outcome: String)
 data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long, val lastSettled: SettledOrder? = null)
+data class MarketTrade(
+    val id: String, val marketId: Long, val price: Double?, val shares: Double?,
+    val executedAt: String, val takerSide: String, val txHash: String
+)
 
 object PredictApi {
     private const val BASE = "https://api.predict.fun/v1"
@@ -31,6 +35,31 @@ object PredictApi {
             ?: error("В ответе API нет data")
         parseBook(d, id)
     }
+
+    suspend fun marketMatches(key: String, marketId: Long, executedAfter: Long = 0L): List<MarketTrade> =
+        withContext(Dispatchers.IO) {
+            val url = BASE + "/orders/matches?marketId=" + marketId + "&first=50" +
+                if (executedAfter > 0L) "&executedAfter=" + executedAfter else ""
+            val rows = get(url, key).optJSONArray("data") ?: JSONArray()
+            buildList {
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val id = row.optString("settlementId").ifBlank {
+                        row.optString("transactionHash") + ":" + row.optString("executedAt")
+                    }
+                    val taker = row.optJSONObject("taker")
+                    add(MarketTrade(
+                        id = id,
+                        marketId = row.optJSONObject("market")?.optLong("id", marketId) ?: marketId,
+                        price = row.optString("priceExecuted").toDoubleOrNull(),
+                        shares = row.optString("amountFilled").toDoubleOrNull()?.div(1e18),
+                        executedAt = row.optString("executedAt"),
+                        takerSide = taker?.optString("quoteType").orEmpty(),
+                        txHash = row.optString("transactionHash")
+                    ))
+                }
+            }
+        }
 
     fun parseBook(d: JSONObject, fallbackId: Long = -1L): Book {
         val settledJson = d.optJSONObject("lastOrderSettled")
