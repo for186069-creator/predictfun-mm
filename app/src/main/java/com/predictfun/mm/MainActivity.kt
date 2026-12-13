@@ -47,7 +47,7 @@ private fun MainScreen() {
     val paper = remember { PaperEngine() }
     var paperState by remember { mutableStateOf(paper.snapshot()) }
     var socketJob by remember { mutableStateOf<Job?>(null) }
-    var wsStatus by remember { mutableStateOf("WebSocket не подключён") }
+    var wsStatus by remember { mutableStateOf("Рынок не выбран — WebSocket запустится после открытия рынка") }
     var lastSettledLabel by remember { mutableStateOf("Нет данных о последнем settlement") }
     var lastSettledId by remember { mutableStateOf("") }
     var marketTrades by remember { mutableStateOf(emptyList<MarketTrade>()) }
@@ -257,7 +257,7 @@ private fun MainScreen() {
             Text("Рейтинг рынков · проверено до 25", fontWeight = FontWeight.Bold)
             scanResults.forEach { result ->
                 Card(
-                    Modifier.fillMaxWidth().clickable(enabled = result.eligible) { loadBook(result.market) }
+                    Modifier.fillMaxWidth().clickable(enabled = !busy) { loadBook(result.market) }
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(result.market.title, fontWeight = FontWeight.Medium)
@@ -266,7 +266,7 @@ private fun MainScreen() {
                         Text("Глубина top-3: BID %.1f / ASK %.1f shares".format(Locale.US, result.bidDepthShares, result.askDepthShares))
                         Text("Спред: " + (if (result.spread.isFinite()) "%.2f%%".format(Locale.US, result.spread * 100.0) else "—"))
                         Text(if (result.eligible) result.reason else result.rejectionReasons.joinToString("\n• ", prefix = "• "), style = MaterialTheme.typography.bodySmall)
-                        if (result.eligible) Text("Нажми, чтобы открыть этот рынок", style = MaterialTheme.typography.bodySmall)
+                        Text(if (result.eligible) "Нажми, чтобы открыть рынок" else "Открыть для диагностики — фильтры не пройдены", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
