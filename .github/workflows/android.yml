@@ -60,6 +60,8 @@ jobs:
 
       - name: Android 13 emulator install and launch smoke test
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 33
           target: google_apis
