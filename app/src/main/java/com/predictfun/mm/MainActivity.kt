@@ -138,7 +138,13 @@ private fun MainScreen() {
                             }
                         }
                     },
-                    onStatus = { wsStatus = it }
+                    onStatus = {
+                        wsStatus = it
+                        if (paperState.running &&
+                            (it.startsWith("WebSocket отключён") || it.startsWith("WebSocket закрыт"))) {
+                            paperState = paper.stop()
+                        }
+                    }
                 )
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка загрузки стакана"
