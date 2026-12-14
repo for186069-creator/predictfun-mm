@@ -43,13 +43,14 @@ private fun matchAgeLabel(timestampMs: Long): String {
 
 @Composable
 private fun MainScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var key by remember { mutableStateOf("") }
-    var markets by remember { mutableStateOf(emptyList<Market>()) }
-    var scanResults by remember { mutableStateOf(emptyList<MarketAssessment>()) }
+    var markets by remember { mutableStateOf(ScanCache.loadMarkets(context)) }
+    var scanResults by remember { mutableStateOf(ScanCache.loadResults(context)) }
     var selected by remember { mutableStateOf<Market?>(null) }
     var book by remember { mutableStateOf<Book?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Не подключено") }
+    var status by remember { mutableStateOf(if (scanResults.isNotEmpty()) "Не подключено · показан сохранённый скан" else "Не подключено") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
     var maxInventoryText by remember { mutableStateOf("25") }
@@ -68,7 +69,6 @@ private fun MainScreen() {
     var latestMatchTimeMs by remember { mutableLongStateOf(0L) }
     var matchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun maxInventory() = maxInventoryText.toDoubleOrNull()
@@ -80,7 +80,10 @@ private fun MainScreen() {
             busy = true
             errorText = null
             try {
-                markets = PredictApi.markets(key)
+                val loaded = PredictApi.markets(key)
+                if (loaded.isEmpty()) error("API вернул 0 рынков; сохранённый список не заменён")
+                markets = loaded
+                ScanCache.saveMarkets(context, loaded)
                 status = "Открытых рынков загружено: " + markets.size
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка сети"
@@ -214,18 +217,25 @@ private fun MainScreen() {
         scope.launch {
             busy = true
             errorText = null
-            scanResults = emptyList()
-            status = "Сканирую все открытые рынки…"
+            status = "Сканирую все открытые рынки… Старые результаты сохранены"
             try {
-                scanResults = MarketScanner.scan(key, markets) { current, total, title ->
-                    status = title + " · этап " + current + "/" + total
-                }
+                scanResults = MarketScanner.scan(
+                    key, markets,
+                    onProgress = { current, total, title ->
+                        status = title + " · кандидаты " + current + "/" + total
+                    },
+                    onPartial = { partial ->
+                        scanResults = partial
+                        ScanCache.saveResults(context, partial)
+                    }
+                )
+                ScanCache.saveResults(context, scanResults)
                 val eligible = scanResults.count { it.eligible }
                 status = "Полный скан: " + scanResults.size + " рынков · подходят: " + eligible
                 if (eligible == 0) errorText = "Подходящих рынков не найдено. Не ослабляй фильтры только ради запуска."
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка сканирования"
-                status = "Сканирование остановлено"
+                status = "Сканирование прервано · показаны сохранённые результаты"
             } finally { busy = false }
         }
     }
@@ -264,7 +274,9 @@ private fun MainScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "Сканирование…" else "Найти активные рынки (30 минут)") }
         if (scanResults.isNotEmpty()) {
-            Text("Полный сканер · все загруженные открытые рынки", fontWeight = FontWeight.Bold)
+            Text("Последние результаты сканера · сохранены на телефоне" +
+                (if (ScanCache.scanTime(context) > 0L) " · " + SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ScanCache.scanTime(context))) else ""),
+                fontWeight = FontWeight.Bold)
             Text("Стакан получен: " + scanResults.count { it.bookReceived } + " · две стороны: " + scanResults.count { it.hasTwoSidedBook } + " · спред 1.5–5 п.п.: " + scanResults.count { it.spreadInRange } + " · глубина top-3 ≥20 с обеих сторон: " + scanResults.count { it.depthPass } + " · проверена активность: " + scanResults.count { it.activityChecked } + " · прошли все фильтры: " + scanResults.count { it.eligible }, style = MaterialTheme.typography.bodySmall)
             scanResults.take(30).forEach { result ->
                 Card(
