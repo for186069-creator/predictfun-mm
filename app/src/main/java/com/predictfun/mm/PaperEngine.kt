@@ -191,22 +191,43 @@ class PaperEngine {
             // allocated to one maker order, so they are deliberately ignored.
             if (trade.executedAtMs <= 0L || trade.makers.size != 1) continue
             val maker = trade.makers.single()
-            val price = maker.price ?: continue
+            val rawPrice = maker.price ?: continue
             val makerAmount = maker.shares ?: continue
             val transactionAmount = trade.shares ?: continue
-            if (maker.outcomeIndex != 1 || !price.isFinite() || price !in 0.0..1.0 ||
+            if (trade.executedAtMs <= 0L || !rawPrice.isFinite() || rawPrice !in 0.0..1.0 ||
                 !makerAmount.isFinite() || makerAmount <= 0.0 ||
                 !transactionAmount.isFinite() || transactionAmount <= 0.0) continue
+
+            // The API book is priced on YES (indexSet=1). A NO BID is a YES ASK,
+            // and a NO ASK is a YES BID at the complementary price.
+            val yesPrice: Double
+            val yesSide: String
+            when (maker.outcomeIndex) {
+                1 -> {
+                    yesPrice = rawPrice
+                    yesSide = maker.side
+                }
+                2 -> {
+                    val factor = Math.pow(10.0, tickDecimals.toDouble())
+                    yesPrice = (factor - kotlin.math.round(rawPrice * factor)) / factor
+                    yesSide = when {
+                        maker.side.equals("bid", true) -> "ask"
+                        maker.side.equals("ask", true) -> "bid"
+                        else -> continue
+                    }
+                }
+                else -> continue
+            }
             val flow = minOf(transactionAmount, makerAmount)
             when {
-                maker.side.equals("bid", true) && quoteBid != null &&
-                    trade.executedAtMs > bidQuotePlacedAtMs && abs(price - quoteBid!!) < 0.0000005 -> {
+                yesSide.equals("bid", true) && quoteBid != null &&
+                    trade.executedAtMs > bidQuotePlacedAtMs && abs(yesPrice - quoteBid!!) < 0.0000005 -> {
                     val executable = (flow - bidQueueAhead).coerceAtLeast(0.0)
                     bidQueueAhead = (bidQueueAhead - flow).coerceAtLeast(0.0)
                     val room = (maxInventoryShares - inventory).coerceAtLeast(0.0)
                     val qty = minOf(executable, bidRemaining, room)
                     if (qty > 0.0) {
-                        recordBuy(qty, price, trade.executedAtMs)
+                        recordBuy(qty, yesPrice, trade.executedAtMs)
                         bidRemaining = (bidRemaining - qty).coerceAtLeast(0.0)
                         if (askRemaining <= 0.0) {
                             askRemaining = minOf(quoteSize, inventory)
@@ -215,13 +236,13 @@ class PaperEngine {
                         }
                     }
                 }
-                maker.side.equals("ask", true) && quoteAsk != null &&
-                    trade.executedAtMs > askQuotePlacedAtMs && abs(price - quoteAsk!!) < 0.0000005 -> {
+                yesSide.equals("ask", true) && quoteAsk != null &&
+                    trade.executedAtMs > askQuotePlacedAtMs && abs(yesPrice - quoteAsk!!) < 0.0000005 -> {
                     val executable = (flow - askQueueAhead).coerceAtLeast(0.0)
                     askQueueAhead = (askQueueAhead - flow).coerceAtLeast(0.0)
                     val qty = minOf(executable, askRemaining, inventory)
                     if (qty > 0.0) {
-                        recordSell(qty, price, trade.executedAtMs)
+                        recordSell(qty, yesPrice, trade.executedAtMs)
                         askRemaining = (askRemaining - qty).coerceAtLeast(0.0)
                     }
                 }
