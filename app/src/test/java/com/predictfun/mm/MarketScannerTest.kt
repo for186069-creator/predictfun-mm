@@ -56,4 +56,30 @@ class MarketScannerTest {
         assertFalse(result.eligible)
         assertEquals(0, result.recentMatchCount)
     }
+    @Test fun nonTradingMarketCannotBeEligibleEvenWithLiquidBookAndTrades() {
+        val now = System.currentTimeMillis()
+        val paused = Market(101L, "Paused test market", "CANCEL_ONLY", 4)
+        val result = MarketScanner.assess(paused, book(), trades(now), now)
+        assertFalse(result.eligible)
+        assertTrue(result.reason.contains("Торговый статус не OPEN"))
+    }
+
+    @Test fun assessmentExposesIndependentSpreadAndDepthGates() {
+        val now = System.currentTimeMillis()
+        val result = MarketScanner.assess(market(), book(), trades(now), now)
+        assertTrue(result.hasTwoSidedBook)
+        assertTrue(result.spreadInRange)
+        assertTrue(result.depthPass)
+        assertTrue(result.activityChecked)
+    }
+
+    @Test fun insufficientTopThreeDepthIsRejected() {
+        val now = System.currentTimeMillis()
+        val thin = Book(101L, listOf(Level(0.50, 5.0)), listOf(Level(0.52, 5.0)), now)
+        val result = MarketScanner.assess(market(), thin, trades(now), now)
+        assertFalse(result.eligible)
+        assertFalse(result.depthPass)
+        assertTrue(result.reason.contains("Мало глубины"))
+    }
+
 }
