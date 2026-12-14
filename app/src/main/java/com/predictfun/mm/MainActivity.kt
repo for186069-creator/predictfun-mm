@@ -215,17 +215,13 @@ private fun MainScreen() {
             busy = true
             errorText = null
             scanResults = emptyList()
-            status = "Сканирую качество рынков (до 25)…"
+            status = "Сканирую все открытые рынки…"
             try {
-                val scanUniverse = buildList {
-                    selected?.let { add(it) }
-                    addAll(markets.filterNot { it.id == selected?.id })
-                }
-                scanResults = MarketScanner.scan(key, scanUniverse) { current, total, title ->
-                    status = "Сканирование $current/$total: " + title.take(42)
+                scanResults = MarketScanner.scan(key, markets) { current, total, title ->
+                    status = title + " · этап " + current + "/" + total
                 }
                 val eligible = scanResults.count { it.eligible }
-                status = "Проверено: " + scanResults.size + " · прошли фильтры: " + eligible
+                status = "Полный скан: " + scanResults.size + " рынков · подходят: " + eligible
                 if (eligible == 0) errorText = "Подходящих рынков не найдено. Не ослабляй фильтры только ради запуска."
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка сканирования"
@@ -268,8 +264,9 @@ private fun MainScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "Сканирование…" else "Найти активные рынки (30 минут)") }
         if (scanResults.isNotEmpty()) {
-            Text("Рейтинг рынков · проверено до 25", fontWeight = FontWeight.Bold)
-            scanResults.forEach { result ->
+            Text("Полный сканер · все загруженные открытые рынки", fontWeight = FontWeight.Bold)
+            Text("Стакан получен: " + scanResults.count { it.bookReceived } + " · две стороны: " + scanResults.count { it.hasTwoSidedBook } + " · спред 1.5–5 п.п.: " + scanResults.count { it.spreadInRange } + " · глубина top-3 ≥20 с обеих сторон: " + scanResults.count { it.depthPass } + " · проверена активность: " + scanResults.count { it.activityChecked } + " · прошли все фильтры: " + scanResults.count { it.eligible }, style = MaterialTheme.typography.bodySmall)
+            scanResults.take(30).forEach { result ->
                 Card(
                     Modifier.fillMaxWidth().clickable(enabled = !busy) { loadBook(result.market) }
                 ) {
@@ -285,11 +282,12 @@ private fun MainScreen() {
                 }
             }
         }
-        markets.forEach { m ->
+        Text("Список рынков: показаны первые 30 из " + markets.size + "; полный список участвовал в сканировании.", style = MaterialTheme.typography.bodySmall)
+        markets.take(30).forEach { m ->
             Card(Modifier.fillMaxWidth().clickable { loadBook(m) }) {
                 Column(Modifier.padding(12.dp)) {
                     Text(m.title, fontWeight = FontWeight.Medium)
-                    Text("ID " + m.id + " · " + m.status)
+                    Text("ID " + m.id + " · trading: " + m.status + " · lifecycle: " + m.lifecycleStatus)
                     Text("Нажми, чтобы открыть стакан", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -415,8 +413,16 @@ private fun MainScreen() {
                             appendLine("Статус: " + status)
                             appendLine("")
                             appendLine("=== ПОЛНЫЙ ОТЧЁТ СКАНЕРА ===")
-                            appendLine("Проверено рынков: " + scanResults.size)
-                            appendLine("Прошли фильтры: " + scanResults.count { it.eligible })
+                            appendLine("Открытых рынков загружено по cursor-пагинации: " + markets.size)
+                            appendLine("Рынков в полном сканировании: " + scanResults.size)
+                            appendLine("Стакан получен: " + scanResults.count { it.bookReceived })
+                            appendLine("Двухсторонний стакан: " + scanResults.count { it.hasTwoSidedBook })
+                            appendLine("Спред 1.5–5 п.п.: " + scanResults.count { it.spreadInRange })
+                            appendLine("Глубина top-3 >=20 shares с обеих сторон: " + scanResults.count { it.depthPass })
+                            appendLine("Проверена активность за 30 минут: " + scanResults.count { it.activityChecked })
+                            appendLine("Торговый статус OPEN: " + scanResults.count { it.market.status == "OPEN" })
+                            appendLine("Прошли все фильтры: " + scanResults.count { it.eligible })
+                            appendLine("Рынки загружаются до cursor=null; статус фильтра списка: lifecycle OPEN.")
                             appendLine("Порог сканера: спред 1.5–5.0 п.п., минимум 3 match-события за 30 минут, объём >= 10 shares, глубина top-3 >= 20 shares с каждой стороны.")
                             if (scanResults.isEmpty()) appendLine("Результатов сканера пока нет.")
                             scanResults.forEachIndexed { index, r ->
@@ -444,7 +450,7 @@ private fun MainScreen() {
                             appendLine("Стартовый виртуальный инвентарь: %.4f shares".format(Locale.US, paperState.startingInventoryShares))
                             appendLine("Позиция: %.4f / лимит %.4f shares".format(Locale.US, paperState.inventory, paperState.maxInventoryShares))
                             appendLine("Управление риском: динамический skew котировок и жёсткий лимит инвентаря; обычного стоп-лосса нет.")
-                            appendLine("Баланс: %.4f USDT".format(Locale.US, paperState.cash))
+                            appendLine("Виртуальный cash: %.4f USDT".format(Locale.US, paperState.cash))
                             appendLine("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
                             appendLine("Realized P&L: %.6f USDT".format(Locale.US, paperState.realizedPnl))
                             appendLine("Equity P&L: " + (paperState.equityPnl?.let { "%.6f USDT".format(Locale.US, it) } ?: "—"))
@@ -469,7 +475,7 @@ private fun MainScreen() {
                 Text("Очередь перед SELL: %.3f shares".format(Locale.US, paperState.askQueueAhead))
 
                 Text("Стартовый виртуальный инвентарь: %.3f shares · текущая позиция: %.3f shares".format(Locale.US, paperState.startingInventoryShares, paperState.inventory))
-                Text("Денежный баланс: %.4f USDT".format(Locale.US, paperState.cash))
+                Text("Виртуальный cash: %.4f USDT".format(Locale.US, paperState.cash))
                 Text("Комиссии: %.6f USDT".format(Locale.US, paperState.feesPaid))
                 Text("Лимит позиции: %.2f shares · управление через инвентарный сдвиг котировок".format(Locale.US, paperState.maxInventoryShares))
                 Text("Реализованный P&L после комиссий: %.6f USDT".format(Locale.US, paperState.realizedPnl))
