@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 
-data class Market(val id: Long, val title: String, val status: String, val decimalPrecision: Int = 4)
+data class Market(val id: Long, val title: String, val status: String, val decimalPrecision: Int = 4, val lifecycleStatus: String = "OPEN")
 data class Level(val price: Double, val shares: Double)
 data class SettledOrder(val id: String, val price: Double?, val kind: String, val side: String, val outcome: String)
 data class Book(val id: Long, val bids: List<Level>, val asks: List<Level>, val updated: Long, val lastSettled: SettledOrder? = null)
@@ -32,14 +32,53 @@ object PredictApi {
     private const val BASE = "https://api.predict.fun/v1"
 
     suspend fun markets(key: String): List<Market> = withContext(Dispatchers.IO) {
-        val data = get(BASE + "/markets?first=100&status=OPEN&includeStats=true", key)
-            .optJSONArray("data") ?: JSONArray()
-        buildList {
+        val all = linkedMapOf<Long, Market>()
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var page = 0
+        do {
+            page++
+            check(page <= 10000) { "Остановлена пагинация: превышен защитный лимит страниц" }
+            val url = buildString {
+                append(BASE).append("/markets?first=100&status=OPEN&includeStats=true")
+                cursor?.let { append("&after=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
+            }
+            val response = get(url, key)
+            val data = response.optJSONArray("data") ?: JSONArray()
             for (i in 0 until data.length()) {
                 val m = data.optJSONObject(i) ?: continue
-                add(Market(m.optLong("id"), m.optString("title", m.optString("question")), m.optString("tradingStatus"), m.optInt("decimalPrecision", 4)))
+                val id = m.optLong("id", -1L)
+                if (id <= 0L) continue
+                all[id] = Market(
+                    id = id,
+                    title = m.optString("title").ifBlank { m.optString("question") },
+                    status = m.optString("tradingStatus", "UNKNOWN"),
+                    decimalPrecision = m.optInt("decimalPrecision", 4),
+                    lifecycleStatus = m.optString("status", "UNKNOWN")
+                )
+            }
+            val next = response.optString("cursor").takeIf { it.isNotBlank() && it != "null" }
+            if (next != null) check(seenCursors.add(next)) { "Predict.fun вернул повторяющийся cursor; загрузка остановлена" }
+            cursor = next
+        } while (cursor != null)
+        all.values.toList()
+    }
+
+    suspend fun books(key: String, ids: List<Long>): Map<Long, Book> = withContext(Dispatchers.IO) {
+        val result = linkedMapOf<Long, Book>()
+        ids.distinct().chunked(100).forEach { batch ->
+            val query = batch.joinToString("&") { "ids=" + it }
+            val response = get(BASE + "/markets/orderbooks?" + query, key)
+            val data = response.optJSONArray("data")
+                ?: response.optJSONObject("data")?.optJSONArray("orderbooks")
+                ?: JSONArray()
+            for (i in 0 until data.length()) {
+                val item = data.optJSONObject(i) ?: continue
+                val id = item.optLong("marketId", item.optLong("id", -1L))
+                if (id > 0L) result[id] = parseBook(item, id)
             }
         }
+        result
     }
 
     suspend fun book(key: String, id: Long): Book = withContext(Dispatchers.IO) {
@@ -48,10 +87,28 @@ object PredictApi {
         parseBook(d, id)
     }
 
-    suspend fun marketMatches(key: String, marketId: Long): List<MarketTrade> =
+    suspend fun marketMatches(key: String, marketId: Long, executedAfterMs: Long? = null): List<MarketTrade> =
         withContext(Dispatchers.IO) {
-            val rows = get(BASE + "/orders/matches?marketId=" + marketId + "&first=150", key)
-                .optJSONArray("data") ?: JSONArray()
+            val allRows = mutableListOf<JSONObject>()
+            val seenCursors = mutableSetOf<String>()
+            var cursor: String? = null
+            var page = 0
+            do {
+                page++
+                check(page <= 1000) { "Слишком много страниц match-событий для рынка " + marketId }
+                val url = buildString {
+                    append(BASE).append("/orders/matches?marketId=").append(marketId).append("&first=150")
+                    executedAfterMs?.let { append("&executedAfter=").append(it) }
+                    cursor?.let { append("&after=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
+                }
+                val response = get(url, key)
+                val rows = response.optJSONArray("data") ?: JSONArray()
+                for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { allRows.add(it) }
+                val next = response.optString("cursor").takeIf { it.isNotBlank() && it != "null" }
+                if (next != null) check(seenCursors.add(next)) { "Повторяющийся cursor match-событий" }
+                cursor = next
+            } while (cursor != null)
+            val rows = JSONArray().apply { allRows.forEach { put(it) } }
             buildList {
                 for (i in 0 until rows.length()) {
                     val row = rows.optJSONObject(i) ?: continue
