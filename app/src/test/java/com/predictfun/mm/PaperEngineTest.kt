@@ -74,6 +74,35 @@ class PaperEngineTest {
         assertEquals(1.0, state.inventory, 1e-9)
     }
 
+
+    @Test
+    fun noOutcomeBidIsNormalizedToYesAskAndCanEstimateSell() {
+        val engine = PaperEngine()
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 5.0)
+        val yesAsk = start.askQuote!!
+        val noBidPrice = 1.0 - yesAsk
+        val maker = MatchMakerFill("Bid", noBidPrice, 2.0, 2, "no-token", "signer", "no-bid")
+        val event = trade("no-bid-sell", "Bid", noBidPrice, 2.0, System.currentTimeMillis() + 1000L, listOf(maker))
+        val state = engine.onMarketTrades(listOf(event))
+        assertEquals(3.0, state.inventory, 1e-9)
+        assertEquals("SELL", state.fills.single().side)
+        assertEquals(yesAsk, state.fills.single().price, 0.000001)
+    }
+
+    @Test
+    fun noOutcomeAskIsNormalizedToYesBidAndCanEstimateBuy() {
+        val engine = PaperEngine()
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
+        val yesBid = start.bidQuote!!
+        val noAskPrice = 1.0 - yesBid
+        val maker = MatchMakerFill("Ask", noAskPrice, 2.0, 2, "no-token", "signer", "no-ask")
+        val event = trade("no-ask-buy", "Ask", noAskPrice, 2.0, System.currentTimeMillis() + 1000L, listOf(maker))
+        val state = engine.onMarketTrades(listOf(event))
+        assertEquals(2.0, state.inventory, 1e-9)
+        assertEquals("BUY", state.fills.single().side)
+        assertEquals(yesBid, state.fills.single().price, 0.000001)
+    }
+
     @Test
     fun paperStopsOnMarketSwitch() {
         val engine = PaperEngine()
