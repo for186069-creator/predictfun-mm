@@ -7,65 +7,118 @@ data class MarketAssessment(
     val market: Market, val book: Book, val recentMatchCount: Int,
     val recentVolumeShares: Double, val bidDepthShares: Double, val askDepthShares: Double,
     val spread: Double, val score: Double, val eligible: Boolean, val reason: String,
-    val rejectionReasons: List<String> = emptyList()
+    val rejectionReasons: List<String> = emptyList(),
+    val hasTwoSidedBook: Boolean = false,
+    val spreadInRange: Boolean = false,
+    val depthPass: Boolean = false,
+    val activityChecked: Boolean = false,
+    val bookReceived: Boolean = false
 )
 
 object MarketScanner {
     const val WINDOW_MS = 30L * 60L * 1000L
-    const val MAX_MARKETS_PER_SCAN = 25
     const val MIN_SPREAD = 0.015
     const val MAX_SPREAD = 0.05
+    private const val MIN_DEPTH = 20.0
     private const val PRICE_EPSILON = 1e-9
 
-    fun assess(market: Market, book: Book, trades: List<MarketTrade>, nowMs: Long): MarketAssessment {
+    private fun staticAssessment(market: Market, book: Book, received: Boolean): MarketAssessment {
         val bid = book.bids.maxByOrNull { it.price }
         val ask = book.asks.minByOrNull { it.price }
-        val spread = if (bid != null && ask != null) ask.price - bid.price else Double.NaN
+        val twoSided = bid != null && ask != null
+        val spread = if (twoSided) ask!!.price - bid!!.price else Double.NaN
         val bidDepth = book.bids.sortedByDescending { it.price }.take(3).sumOf { it.shares }
         val askDepth = book.asks.sortedBy { it.price }.take(3).sumOf { it.shares }
+        val spreadPass = twoSided && spread.isFinite() && spread >= MIN_SPREAD - PRICE_EPSILON &&
+            spread <= MAX_SPREAD + PRICE_EPSILON && bid!!.price > 0.0 && ask!!.price < 1.0 && bid.price < ask.price
+        val depthPass = bidDepth >= MIN_DEPTH && askDepth >= MIN_DEPTH
+        return MarketAssessment(
+            market = market, book = book, recentMatchCount = 0, recentVolumeShares = 0.0,
+            bidDepthShares = bidDepth, askDepthShares = askDepth, spread = spread,
+            score = 0.0, eligible = false, reason = "Ожидается проверка активности",
+            hasTwoSidedBook = twoSided, spreadInRange = spreadPass, depthPass = depthPass,
+            activityChecked = false, bookReceived = received
+        )
+    }
+
+    fun assess(market: Market, book: Book, trades: List<MarketTrade>, nowMs: Long): MarketAssessment =
+        assess(market, book, trades, nowMs, true)
+
+    private fun assess(market: Market, book: Book, trades: List<MarketTrade>, nowMs: Long, received: Boolean): MarketAssessment {
+        val base = staticAssessment(market, book, received)
         val recent = trades.filter { it.executedAtMs > 0L && it.executedAtMs <= nowMs && nowMs - it.executedAtMs <= WINDOW_MS }
         val volume = recent.sumOf { it.shares?.takeIf { s -> s.isFinite() && s > 0.0 } ?: 0.0 }
         val reasons = buildList {
-            if (bid == null || ask == null) add("Нет двухстороннего стакана")
-            if (bid != null && ask != null) {
-                if (!spread.isFinite() || spread <= 0.0 || bid.price >= ask.price) add("Некорректный/пересечённый стакан")
-                if (bid.price <= 0.0 || ask.price >= 1.0) add("Крайняя цена BID/ASK")
-                if (spread.isFinite() && spread < MIN_SPREAD - PRICE_EPSILON) add("Спред ниже минимальных 1.5 п.п.")
-                if (spread.isFinite() && spread > MAX_SPREAD + PRICE_EPSILON) add("Спред выше 5 п.п.")
+            if (market.status != "OPEN") add("Торговый статус не OPEN: ${market.status}")
+            if (!base.hasTwoSidedBook) add("Нет двухстороннего стакана")
+            if (base.hasTwoSidedBook && (!base.spread.isFinite() || base.spread <= 0.0 || !base.spreadInRange)) {
+                if (base.spread.isFinite() && base.spread < MIN_SPREAD - PRICE_EPSILON) add("Спред ниже минимальных 1.5 п.п.")
+                else if (base.spread.isFinite() && base.spread > MAX_SPREAD + PRICE_EPSILON) add("Спред выше 5 п.п.")
+                else add("Некорректный/пересечённый стакан или крайняя цена")
             }
-            if (bidDepth < 20.0) add("Мало глубины BID: %.3f/20 shares".format(java.util.Locale.US, bidDepth))
-            if (askDepth < 20.0) add("Мало глубины ASK: %.3f/20 shares".format(java.util.Locale.US, askDepth))
-            if (recent.size < 3) add("Мало сделок за 30 минут: " + recent.size + "/3")
+            if (base.bidDepthShares < MIN_DEPTH) add("Мало глубины BID: %.3f/20 shares".format(java.util.Locale.US, base.bidDepthShares))
+            if (base.askDepthShares < MIN_DEPTH) add("Мало глубины ASK: %.3f/20 shares".format(java.util.Locale.US, base.askDepthShares))
+            if (recent.size < 3) add("Мало сделок за 30 минут: ${recent.size}/3")
             if (volume < 10.0) add("Малый объём за 30 минут: " + "%.2f".format(java.util.Locale.US, volume) + "/10 shares")
         }
         val eligible = reasons.isEmpty()
-        val reason = if (eligible) "Прошёл все фильтры" else reasons.joinToString(" · ")
-        val spreadScore = if (spread.isFinite()) ((spread - MIN_SPREAD) / (MAX_SPREAD - MIN_SPREAD)).coerceIn(0.0, 1.0) * 25.0 else 0.0
+        val spreadScore = if (base.spread.isFinite()) ((base.spread - MIN_SPREAD) / (MAX_SPREAD - MIN_SPREAD)).coerceIn(0.0, 1.0) * 25.0 else 0.0
         val activityScore = (recent.size.coerceAtMost(10) / 10.0) * 30.0
         val volumeScore = (volume / 100.0).coerceIn(0.0, 1.0) * 20.0
-        val depthScore = (minOf(bidDepth, askDepth) / 200.0).coerceIn(0.0, 1.0) * 25.0
+        val depthScore = (minOf(base.bidDepthShares, base.askDepthShares) / 200.0).coerceIn(0.0, 1.0) * 25.0
         val score = if (eligible) spreadScore + activityScore + volumeScore + depthScore else 0.0
-        return MarketAssessment(market, book, recent.size, volume, bidDepth, askDepth, spread, score, eligible, reason, reasons)
+        return base.copy(
+            recentMatchCount = recent.size, recentVolumeShares = volume, score = score,
+            eligible = eligible, reason = if (eligible) "Прошёл все фильтры" else reasons.joinToString(" · "),
+            rejectionReasons = reasons, activityChecked = true
+        )
     }
 
     suspend fun scan(key: String, markets: List<Market>, nowMs: Long = System.currentTimeMillis(),
         onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): List<MarketAssessment> {
-        val candidates = markets.take(MAX_MARKETS_PER_SCAN)
-        val results = mutableListOf<MarketAssessment>()
-        candidates.forEachIndexed { index, market ->
-            onProgress(index + 1, candidates.size, market.title)
-            try {
-                val book = PredictApi.book(key, market.id)
-                val trades = PredictApi.marketMatches(key, market.id)
-                results += assess(market, book, trades, nowMs)
-            } catch (t: CancellationException) {
-                throw t
-            } catch (t: Throwable) {
-                val empty = Book(market.id, emptyList(), emptyList(), 0L)
-                results += assess(market, empty, emptyList(), nowMs).copy(reason = "Ошибка данных: " + (t.message ?: "сеть"))
-            }
-            delay(220)
+        val uniqueMarkets = markets.distinctBy { it.id }
+        val books = linkedMapOf<Long, Book>()
+        val batches = uniqueMarkets.chunked(100)
+        batches.forEachIndexed { index, batch ->
+            onProgress(index + 1, batches.size, "Загружаю стаканы: пакет ${index + 1}/${batches.size}")
+            books.putAll(PredictApi.books(key, batch.map { it.id }))
+            delay(120)
         }
-        return results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }.thenByDescending { it.score }.thenByDescending { it.recentMatchCount })
+
+        val preliminary = uniqueMarkets.map { market ->
+            staticAssessment(
+                market,
+                books[market.id] ?: Book(market.id, emptyList(), emptyList(), 0L),
+                books.containsKey(market.id)
+            )
+        }
+        val candidates = preliminary.filter {
+            it.market.status == "OPEN" && it.hasTwoSidedBook && it.spreadInRange && it.depthPass
+        }.associateBy { it.market.id }
+
+        val results = mutableListOf<MarketAssessment>()
+        preliminary.forEachIndexed { index, item ->
+            if (item.market.id !in candidates) {
+                results += assess(item.market, item.book, emptyList(), nowMs, item.bookReceived)
+            } else {
+                onProgress(index + 1, uniqueMarkets.size, "Проверяю сделки: ${item.market.title}")
+                try {
+                    val trades = PredictApi.marketMatches(key, item.market.id, nowMs - WINDOW_MS)
+                    results += assess(item.market, item.book, trades, nowMs, item.bookReceived)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    if (t.message.orEmpty().contains("HTTP 429")) throw t
+                    val reason = "Ошибка проверки сделок: ${t.message ?: "сеть"}"
+                    results += assess(item.market, item.book, emptyList(), nowMs, item.bookReceived).copy(
+                        reason = reason, rejectionReasons = listOf(reason)
+                    )
+                }
+                delay(140)
+            }
+        }
+        onProgress(uniqueMarkets.size, uniqueMarkets.size, "Полный скан завершён")
+        return results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
+            .thenByDescending { it.score }.thenByDescending { it.recentMatchCount })
     }
 }
