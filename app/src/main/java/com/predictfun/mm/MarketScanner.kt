@@ -74,14 +74,33 @@ object MarketScanner {
         )
     }
 
-    suspend fun scan(key: String, markets: List<Market>, nowMs: Long = System.currentTimeMillis(),
-        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): List<MarketAssessment> {
+    suspend fun scan(
+        key: String,
+        markets: List<Market>,
+        nowMs: Long = System.currentTimeMillis(),
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+        onPartial: (List<MarketAssessment>) -> Unit = {}
+    ): List<MarketAssessment> {
         val uniqueMarkets = markets.distinctBy { it.id }
         val books = linkedMapOf<Long, Book>()
         val batches = uniqueMarkets.chunked(100)
         batches.forEachIndexed { index, batch ->
-            onProgress(index + 1, batches.size, "Загружаю стаканы: пакет ${index + 1}/${batches.size}")
-            books.putAll(PredictApi.books(key, batch.map { it.id }))
+            onProgress(index, batches.size, "Загружаю стаканы: пакет ${index + 1}/${batches.size}")
+            var attempt = 0
+            while (true) {
+                try {
+                    books.putAll(PredictApi.books(key, batch.map { it.id }))
+                    break
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    attempt++
+                    if (attempt >= 5) throw t
+                    val waitMs = if (t.message.orEmpty().contains("HTTP 429")) 3000L * attempt else 1000L * attempt
+                    onProgress(index, batches.size, "Ошибка пакета стаканов; повтор через ${waitMs / 1000}с (${attempt}/4)")
+                    delay(waitMs)
+                }
+            }
             delay(120)
         }
 
@@ -94,31 +113,44 @@ object MarketScanner {
         }
         val candidates = preliminary.filter {
             it.market.status == "OPEN" && it.hasTwoSidedBook && it.spreadInRange && it.depthPass
-        }.associateBy { it.market.id }
-
-        val results = mutableListOf<MarketAssessment>()
-        preliminary.forEachIndexed { index, item ->
-            if (item.market.id !in candidates) {
-                results += assess(item.market, item.book, emptyList(), nowMs, item.bookReceived)
-            } else {
-                onProgress(index + 1, uniqueMarkets.size, "Проверяю сделки: ${item.market.title}")
+        }
+        val candidateIds = candidates.map { it.market.id }.toSet()
+        val results = preliminary.map { item ->
+            if (item.market.id !in candidateIds)
+                assess(item.market, item.book, emptyList(), nowMs, item.bookReceived)
+            else item
+        }.toMutableList()
+        onPartial(results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }.thenByDescending { it.score }))
+        var checkedCandidates = 0
+        candidates.forEach { item ->
+            var attempt = 0
+            while (true) {
                 try {
                     val trades = PredictApi.marketMatches(key, item.market.id, nowMs - WINDOW_MS)
-                    results += assess(item.market, item.book, trades, nowMs, item.bookReceived)
+                    val assessed = assess(item.market, item.book, trades, nowMs, item.bookReceived)
+                    val position = results.indexOfFirst { it.market.id == item.market.id }
+                    if (position >= 0) results[position] = assessed
+                    checkedCandidates++
+                    onProgress(checkedCandidates, candidates.size, "Проверено кандидатов: $checkedCandidates/${candidates.size} · ${item.market.title}")
+                    onPartial(results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
+                        .thenByDescending { it.score }.thenByDescending { it.recentMatchCount }))
+                    break
                 } catch (t: CancellationException) {
                     throw t
                 } catch (t: Throwable) {
-                    if (t.message.orEmpty().contains("HTTP 429")) throw t
-                    val reason = "Ошибка проверки сделок: ${t.message ?: "сеть"}"
-                    results += assess(item.market, item.book, emptyList(), nowMs, item.bookReceived).copy(
-                        reason = reason, rejectionReasons = listOf(reason)
-                    )
+                    attempt++
+                    if (attempt >= 5) throw t
+                    val waitMs = if (t.message.orEmpty().contains("HTTP 429")) 3000L * attempt else 1000L * attempt
+                    onProgress(checkedCandidates, candidates.size, "Повтор запроса сделок через ${waitMs / 1000}с · ${item.market.title}")
+                    delay(waitMs)
                 }
-                delay(140)
             }
+            delay(300)
         }
-        onProgress(uniqueMarkets.size, uniqueMarkets.size, "Полный скан завершён")
-        return results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
+        val sorted = results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
             .thenByDescending { it.score }.thenByDescending { it.recentMatchCount })
+        onPartial(sorted)
+        onProgress(candidates.size, candidates.size, "Полный скан завершён")
+        return sorted
     }
 }
