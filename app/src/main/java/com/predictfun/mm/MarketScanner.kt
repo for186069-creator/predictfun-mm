@@ -132,8 +132,10 @@ object MarketScanner {
                     if (position >= 0) results[position] = assessed
                     checkedCandidates++
                     onProgress(checkedCandidates, candidates.size, "Проверено кандидатов: $checkedCandidates/${candidates.size} · ${item.market.title}")
-                    onPartial(results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
-                        .thenByDescending { it.score }.thenByDescending { it.recentMatchCount }))
+                    if (checkedCandidates % 10 == 0 || checkedCandidates == candidates.size) {
+                        onPartial(results.sortedWith(compareByDescending<MarketAssessment> { it.eligible }
+                            .thenByDescending { it.score }.thenByDescending { it.recentMatchCount }))
+                    }
                     break
                 } catch (t: CancellationException) {
                     throw t
