@@ -30,7 +30,7 @@ object MarketScanner {
         val bidDepth = book.bids.sortedByDescending { it.price }.take(3).sumOf { it.shares }
         val askDepth = book.asks.sortedBy { it.price }.take(3).sumOf { it.shares }
         val spreadPass = twoSided && spread.isFinite() && spread >= MIN_SPREAD - PRICE_EPSILON &&
-            spread <= MAX_SPREAD + PRICE_EPSILON && bid!!.price > 0.0 && ask!!.price < 1.0 && bid.price < ask.price
+            spread <= MAX_SPREAD + PRICE_EPSILON && bid!!.price > 0.0 && ask!!.price < 1.0 && bid!!.price < ask!!.price
         val depthPass = bidDepth >= MIN_DEPTH && askDepth >= MIN_DEPTH
         return MarketAssessment(
             market = market, book = book, recentMatchCount = 0, recentVolumeShares = 0.0,
