@@ -103,11 +103,13 @@ object ScanCache {
         return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
     }
 
-    private fun decompress(value: String?): String? = runCatching {
+    private fun decompress(value: String?): String? {
         if (value.isNullOrBlank()) return null
-        val bytes = Base64.decode(value, Base64.NO_WRAP)
-        GZIPInputStream(ByteArrayInputStream(bytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
-    }.getOrNull()
+        return runCatching {
+            val bytes = Base64.decode(value, Base64.NO_WRAP)
+            GZIPInputStream(ByteArrayInputStream(bytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull()
+    }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
