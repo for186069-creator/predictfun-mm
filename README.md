@@ -16,6 +16,14 @@ Android client for Predict.fun market data and a conservative PAPER market-makin
 - Tracks virtual inventory, cash, maker fees, realized P&L and mark-to-market P&L.
 - Includes unit tests for quote placement, fills, accounting, duplicate events and market switching.
 
+## Maker-only execution policy (guard added; LIVE not implemented)
+
+- The fail-closed `MakerOrderGuard` permits only `LIMIT` + `isPostOnly=true` orders with `feeRateBps=0`.
+- A quote must be strictly inside the latest two-sided spread. A rejected post-only order must be repriced or skipped; it must never be resent with post-only disabled.
+- MARKET and FAK orders are forbidden.
+- This guard is a validation component only. The app still has no wallet authentication, EIP-712 signing, order POST/cancel implementation, or LIVE execution path. It does not place real orders.
+- On-chain operations such as approvals or certain cancellations/redemptions can still require BNB gas. Zero maker trading fee does not mean every operation is cost-free.
+
 ## Important PAPER limitations
 
 PAPER fills are estimates, not exchange-confirmed fills. The public match feed reports transaction-level amountFilled; it does not reliably allocate fills across multiple makers or reveal the hypothetical order's exact queue priority. The simulator therefore:
