@@ -218,16 +218,18 @@ class PaperEngine {
                 }
                 else -> continue
             }
-            val flow = minOf(transactionAmount, makerAmount)
+            // A public fill at exactly our hypothetical price belongs to another maker.
+            // Its queue position versus our simulated order is unknowable, so do not count it.
+            // A trade-through (execution strictly beyond our quote) is stronger evidence:
+            // a resting quote at our better price should have been reached first.
+            val flow = transactionAmount
             when {
                 yesSide.equals("bid", true) && quoteBid != null &&
-                    trade.executedAtMs > bidQuotePlacedAtMs && abs(yesPrice - quoteBid!!) < 0.0000005 -> {
-                    val executable = (flow - bidQueueAhead).coerceAtLeast(0.0)
-                    bidQueueAhead = (bidQueueAhead - flow).coerceAtLeast(0.0)
+                    trade.executedAtMs > bidQuotePlacedAtMs && yesPrice < quoteBid!! - 0.0000005 -> {
                     val room = (maxInventoryShares - inventory).coerceAtLeast(0.0)
-                    val qty = minOf(executable, bidRemaining, room)
+                    val qty = minOf(flow, bidRemaining, room)
                     if (qty > 0.0) {
-                        recordBuy(qty, yesPrice, trade.executedAtMs)
+                        recordBuy(qty, quoteBid!!, trade.executedAtMs)
                         bidRemaining = (bidRemaining - qty).coerceAtLeast(0.0)
                         if (askRemaining <= 0.0) {
                             askRemaining = minOf(quoteSize, inventory)
@@ -237,12 +239,10 @@ class PaperEngine {
                     }
                 }
                 yesSide.equals("ask", true) && quoteAsk != null &&
-                    trade.executedAtMs > askQuotePlacedAtMs && abs(yesPrice - quoteAsk!!) < 0.0000005 -> {
-                    val executable = (flow - askQueueAhead).coerceAtLeast(0.0)
-                    askQueueAhead = (askQueueAhead - flow).coerceAtLeast(0.0)
-                    val qty = minOf(executable, askRemaining, inventory)
+                    trade.executedAtMs > askQuotePlacedAtMs && yesPrice > quoteAsk!! + 0.0000005 -> {
+                    val qty = minOf(flow, askRemaining, inventory)
                     if (qty > 0.0) {
-                        recordSell(qty, yesPrice, trade.executedAtMs)
+                        recordSell(qty, quoteAsk!!, trade.executedAtMs)
                         askRemaining = (askRemaining - qty).coerceAtLeast(0.0)
                     }
                 }
@@ -253,7 +253,7 @@ class PaperEngine {
             // and make the inventory-reducing side more competitive.
             updateInsideSpreadQuotes(latestBook!!)
         }
-        note = "PAPER: " + fills.size + " оценочных исполнений. Котировки сдвинуты по инвентарю; очередь виртуальной заявки неизвестна."
+        note = "PAPER: " + fills.size + " оценочных исполнений. Учитываются только trade-through; сделки точно по нашей цене пропускаются из-за неизвестной очереди."
         return snapshot()
     }
 
@@ -266,7 +266,7 @@ class PaperEngine {
         cash -= notional + fee
         feesPaid += fee
         fills.add(PaperFill("BUY", price, qty, fee, time,
-            "Оценка по одиночному публичному maker BID-match сверх оценённой очереди."))
+            "Оценка по trade-through ниже виртуального BUY-лимита; точная очередь не моделируется."))
     }
 
     private fun recordSell(qty: Double, price: Double, time: Long) {
@@ -278,7 +278,7 @@ class PaperEngine {
         if (inventory <= 1e-9) { inventory = 0.0; averageCost = 0.0 }
         feesPaid += fee
         fills.add(PaperFill("SELL", price, qty, fee, time,
-            "Оценка по одиночному публичному maker ASK-match; ограничено имеющейся позицией."))
+            "Оценка по trade-through выше виртуального SELL-лимита; ограничено имеющейся позицией."))
     }
 
     @Synchronized
