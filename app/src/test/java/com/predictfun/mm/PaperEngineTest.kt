@@ -35,20 +35,20 @@ class PaperEngineTest {
     }
 
     @Test
-    fun singleMakerBidAndAskMatchesCreateCappedEstimatedFillsAndPnl() {
+    fun tradeThroughBidAndAskCreateCappedEstimatedFillsAndPnl() {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 100.0, 25.0, 4, 0.0)
         val bid = start.bidQuote!!
         val t0 = System.currentTimeMillis() + 1000L
 
-        val afterBuy = engine.onMarketTrades(listOf(trade("buy-1", "Bid", bid, 2.0, t0)))
+        val afterBuy = engine.onMarketTrades(listOf(trade("buy-1", "Bid", bid - 0.01, 2.0, t0)))
         val ask = afterBuy.askQuote!!
         assertEquals(2.0, afterBuy.inventory, 1e-9)
         assertEquals(1, afterBuy.fills.size)
         assertEquals("BUY", afterBuy.fills[0].side)
         assertEquals(2.0 * bid * 0.01, afterBuy.feesPaid, 1e-9)
 
-        val afterSell = engine.onMarketTrades(listOf(trade("sell-1", "Ask", ask, 2.0, t0 + 1000L)))
+        val afterSell = engine.onMarketTrades(listOf(trade("sell-1", "Ask", ask + 0.01, 2.0, t0 + 1000L)))
         assertEquals(0.0, afterSell.inventory, 1e-9)
         assertEquals(2, afterSell.fills.size)
         assertEquals("SELL", afterSell.fills[1].side)
@@ -57,11 +57,22 @@ class PaperEngineTest {
     }
 
     @Test
+    fun exactPricePublicMakerMatchIsNotCountedBecauseQueuePriorityIsUnknown() {
+        val engine = PaperEngine()
+        val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
+        val time = System.currentTimeMillis() + 1000L
+        val event = trade("same-price", "Bid", start.bidQuote!!, 2.0, time)
+        val state = engine.onMarketTrades(listOf(event))
+        assertTrue(state.fills.isEmpty())
+        assertEquals(0.0, state.inventory, 1e-9)
+    }
+
+    @Test
     fun duplicateAndMultiMakerEventsDoNotCreateExtraFills() {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
         val time = System.currentTimeMillis() + 1000L
-        val single = trade("same-id", "Bid", start.bidQuote!!, 1.0, time)
+        val single = trade("same-id", "Bid", start.bidQuote!! - 0.01, 1.0, time)
         val multi = trade(
             "multi-id", "Bid", start.bidQuote!!, 10.0, time + 1L,
             listOf(
@@ -80,7 +91,7 @@ class PaperEngineTest {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 5.0)
         val yesAsk = start.askQuote!!
-        val noBidPrice = 1.0 - yesAsk
+        val noBidPrice = 1.0 - (yesAsk + 0.01)
         val maker = MatchMakerFill("Bid", noBidPrice, 2.0, 2, "no-token", "signer", "no-bid")
         val event = trade("no-bid-sell", "Bid", noBidPrice, 2.0, System.currentTimeMillis() + 1000L, listOf(maker))
         val state = engine.onMarketTrades(listOf(event))
@@ -94,7 +105,7 @@ class PaperEngineTest {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 0.0)
         val yesBid = start.bidQuote!!
-        val noAskPrice = 1.0 - yesBid
+        val noAskPrice = 1.0 - (yesBid - 0.01)
         val maker = MatchMakerFill("Ask", noAskPrice, 2.0, 2, "no-token", "signer", "no-ask")
         val event = trade("no-ask-buy", "Ask", noAskPrice, 2.0, System.currentTimeMillis() + 1000L, listOf(maker))
         val state = engine.onMarketTrades(listOf(event))

@@ -43,13 +43,14 @@ private fun matchAgeLabel(timestampMs: Long): String {
 
 @Composable
 private fun MainScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var key by remember { mutableStateOf("") }
-    var markets by remember { mutableStateOf(emptyList<Market>()) }
-    var scanResults by remember { mutableStateOf(emptyList<MarketAssessment>()) }
+    var markets by remember { mutableStateOf(ScanCache.loadMarkets(context)) }
+    var scanResults by remember { mutableStateOf(ScanCache.loadResults(context)) }
     var selected by remember { mutableStateOf<Market?>(null) }
     var book by remember { mutableStateOf<Book?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Не подключено") }
+    var status by remember { mutableStateOf(if (scanResults.isNotEmpty()) "Не подключено · показан сохранённый скан" else "Не подключено") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var quoteSizeText by remember { mutableStateOf("5") }
     var maxInventoryText by remember { mutableStateOf("25") }
@@ -68,7 +69,6 @@ private fun MainScreen() {
     var latestMatchTimeMs by remember { mutableLongStateOf(0L) }
     var matchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun quoteSize() = quoteSizeText.toDoubleOrNull()
     fun maxInventory() = maxInventoryText.toDoubleOrNull()
@@ -80,7 +80,10 @@ private fun MainScreen() {
             busy = true
             errorText = null
             try {
-                markets = PredictApi.markets(key)
+                val loaded = PredictApi.markets(key)
+                if (loaded.isEmpty()) error("API вернул 0 рынков; сохранённый список не заменён")
+                markets = loaded
+                ScanCache.saveMarkets(context, loaded)
                 status = "Открытых рынков загружено: " + markets.size
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка сети"
@@ -214,18 +217,25 @@ private fun MainScreen() {
         scope.launch {
             busy = true
             errorText = null
-            scanResults = emptyList()
-            status = "Сканирую все открытые рынки…"
+            status = "Сканирую все открытые рынки… Старые результаты сохранены"
             try {
-                scanResults = MarketScanner.scan(key, markets) { current, total, title ->
-                    status = title + " · этап " + current + "/" + total
-                }
+                scanResults = MarketScanner.scan(
+                    key, markets,
+                    onProgress = { current, total, title ->
+                        status = title + " · кандидаты " + current + "/" + total
+                    },
+                    onPartial = { partial ->
+                        scanResults = partial
+                        ScanCache.saveResults(context, partial)
+                    }
+                )
+                ScanCache.saveResults(context, scanResults)
                 val eligible = scanResults.count { it.eligible }
                 status = "Полный скан: " + scanResults.size + " рынков · подходят: " + eligible
                 if (eligible == 0) errorText = "Подходящих рынков не найдено. Не ослабляй фильтры только ради запуска."
             } catch (t: Throwable) {
                 errorText = t.message ?: "Ошибка сканирования"
-                status = "Сканирование остановлено"
+                status = "Сканирование прервано · показаны сохранённые результаты"
             } finally { busy = false }
         }
     }
@@ -264,7 +274,9 @@ private fun MainScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "Сканирование…" else "Найти активные рынки (30 минут)") }
         if (scanResults.isNotEmpty()) {
-            Text("Полный сканер · все загруженные открытые рынки", fontWeight = FontWeight.Bold)
+            Text("Последние результаты сканера · сохранены на телефоне" +
+                (if (ScanCache.scanTime(context) > 0L) " · " + SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ScanCache.scanTime(context))) else ""),
+                fontWeight = FontWeight.Bold)
             Text("Стакан получен: " + scanResults.count { it.bookReceived } + " · две стороны: " + scanResults.count { it.hasTwoSidedBook } + " · спред 1.5–5 п.п.: " + scanResults.count { it.spreadInRange } + " · глубина top-3 ≥20 с обеих сторон: " + scanResults.count { it.depthPass } + " · проверена активность: " + scanResults.count { it.activityChecked } + " · прошли все фильтры: " + scanResults.count { it.eligible }, style = MaterialTheme.typography.bodySmall)
             scanResults.take(30).forEach { result ->
                 Card(
@@ -412,9 +424,9 @@ private fun MainScreen() {
                             appendLine("Возраст последней сделки: " + matchAgeLabel(latestMatchTimeMs))
                             appendLine("Статус: " + status)
                             appendLine("")
-                            appendLine("=== ПОЛНЫЙ ОТЧЁТ СКАНЕРА ===")
+                            appendLine("=== ОТЧЁТ СКАНЕРА (сохранённые результаты могут быть частичными) ===")
                             appendLine("Открытых рынков загружено по cursor-пагинации: " + markets.size)
-                            appendLine("Рынков в полном сканировании: " + scanResults.size)
+                            appendLine("Рынков в последнем сохранённом снимке сканирования: " + scanResults.size)
                             appendLine("Стакан получен: " + scanResults.count { it.bookReceived })
                             appendLine("Двухсторонний стакан: " + scanResults.count { it.hasTwoSidedBook })
                             appendLine("Спред 1.5–5 п.п.: " + scanResults.count { it.spreadInRange })
@@ -460,7 +472,7 @@ private fun MainScreen() {
                                 appendLine("${t.executedAt} | ${t.takerSide} | price=${t.price} | shares=${t.shares} | makers=${t.makers.size} | tx=${t.txHash}")
                                 t.makers.take(3).forEach { m -> appendLine("  maker ${m.side} @ ${m.price} / ${m.shares}") }
                             }
-                            appendLine("Примечание: PAPER fills — оценка, не реальные исполнения; LIVE выключен.")
+                            appendLine("Примечание: PAPER fills — оценка по trade-through; совпадения точно по цене игнорируются из-за неизвестной очереди. LIVE выключен.")
                         }
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("PredictFun MM report", report))
@@ -493,7 +505,7 @@ private fun MainScreen() {
                     Text(fill.reason, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    "Это оценка очереди, не точная позиция в matching engine: отмены и приоритеты сторонних заявок не всегда видны. Публичные match-события нормализуются к YES-цене: YES maker-side учитывается напрямую, NO maker-side — через комплементарную цену и обратную сторону. PAPER-исполнения являются оценкой по одиночным maker-match, а не доказанными исполнениями нашей заявки. Размер заявки и лимит позиции учитываются.",
+                    "Это не точная позиция в matching engine: очередь и приоритет сторонних заявок неизвестны. Публичные match-события нормализуются к YES-цене. Исполнение засчитывается только при trade-through строго за виртуальную цену; сделка точно по нашей цене пропускается. Это консервативная оценка, а не подтверждённое исполнение. Размер заявки и лимит позиции учитываются.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
