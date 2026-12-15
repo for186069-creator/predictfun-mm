@@ -472,7 +472,7 @@ private fun MainScreen() {
                                 appendLine("${t.executedAt} | ${t.takerSide} | price=${t.price} | shares=${t.shares} | makers=${t.makers.size} | tx=${t.txHash}")
                                 t.makers.take(3).forEach { m -> appendLine("  maker ${m.side} @ ${m.price} / ${m.shares}") }
                             }
-                            appendLine("Примечание: PAPER fills — оценка, не реальные исполнения; LIVE выключен.")
+                            appendLine("Примечание: PAPER fills — оценка по trade-through; совпадения точно по цене игнорируются из-за неизвестной очереди. LIVE выключен.")
                         }
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("PredictFun MM report", report))
@@ -505,7 +505,7 @@ private fun MainScreen() {
                     Text(fill.reason, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    "Это оценка очереди, не точная позиция в matching engine: отмены и приоритеты сторонних заявок не всегда видны. Публичные match-события нормализуются к YES-цене: YES maker-side учитывается напрямую, NO maker-side — через комплементарную цену и обратную сторону. PAPER-исполнения являются оценкой по одиночным maker-match, а не доказанными исполнениями нашей заявки. Размер заявки и лимит позиции учитываются.",
+                    "Это не точная позиция в matching engine: очередь и приоритет сторонних заявок неизвестны. Публичные match-события нормализуются к YES-цене. Исполнение засчитывается только при trade-through строго за виртуальную цену; сделка точно по нашей цене пропускается. Это консервативная оценка, а не подтверждённое исполнение. Размер заявки и лимит позиции учитываются.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
