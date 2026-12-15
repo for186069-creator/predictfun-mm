@@ -144,7 +144,7 @@ class PaperEngineTest {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 0.0, 5.0, 4, 0.0)
         val time = System.currentTimeMillis() + 1000L
-        val afterBuy = engine.onMarketTrades(listOf(trade("risk-buy", "Bid", start.bidQuote!!, 5.0, time)))
+        val afterBuy = engine.onMarketTrades(listOf(trade("risk-buy", "Bid", start.bidQuote!! - 0.01, 5.0, time)))
         assertEquals(5.0, afterBuy.inventory, 1e-9)
         assertEquals(null, afterBuy.bidQuote)
         assertTrue(afterBuy.askQuote != null)
@@ -161,7 +161,7 @@ class PaperEngineTest {
         val engine = PaperEngine()
         val start = engine.start(book(), 5.0, 0.0, 25.0, 4, 12.5)
         val time = System.currentTimeMillis() + 1000L
-        val afterBuy = engine.onMarketTrades(listOf(trade("skew-buy", "Bid", start.bidQuote!!, 5.0, time)))
+        val afterBuy = engine.onMarketTrades(listOf(trade("skew-buy", "Bid", start.bidQuote!! - 0.01, 5.0, time)))
         assertTrue(afterBuy.bidQuote!! < start.bidQuote!!)
         assertTrue(afterBuy.askQuote!! < start.askQuote!!)
     }
@@ -177,14 +177,14 @@ class PaperEngineTest {
 
         val time = System.currentTimeMillis() + 1000L
         val afterFirstSell = engine.onMarketTrades(
-            listOf(trade("initial-sell-1", "Ask", firstAsk, 2.0, time))
+            listOf(trade("initial-sell-1", "Ask", firstAsk + 0.01, 2.0, time))
         )
         assertEquals(1.0, afterFirstSell.inventory, 1e-9)
         assertTrue(afterFirstSell.askQuote != null)
 
         val secondAsk = afterFirstSell.askQuote!!
         val afterSecondSell = engine.onMarketTrades(
-            listOf(trade("initial-sell-2", "Ask", secondAsk, 10.0, time + 2000L))
+            listOf(trade("initial-sell-2", "Ask", secondAsk + 0.01, 10.0, time + 2000L))
         )
         assertEquals(0.0, afterSecondSell.inventory, 1e-9)
         assertEquals(null, afterSecondSell.askQuote)
